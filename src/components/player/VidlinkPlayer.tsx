@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import { useLocalDataStore } from '@/lib/stores/localDataStore';
-import { usePlayerStore } from '@/lib/stores/playerStore';
+import { usePlayerStore, usePlayerActions } from '@/lib/stores/playerStore';
 import { motion } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
 import { useUserPreferencesStore, useActiveSource, usePlayerPreferences } from '@/lib/stores/preferencesStore';
@@ -58,8 +58,9 @@ export function VidlinkPlayer({
   const globalPrefs = useLocalDataStore(state => state.globalPreferences);
   const activeSource = useActiveSource();
   const playerPrefs = usePlayerPreferences();
-  const { toggleInLibrary, isInLibrary } = useLocalDataStore(state => ({
-    toggleInLibrary: state.toggleInLibrary,
+  const { addToLibrary, removeFromLibrary, isInLibrary } = useLocalDataStore(state => ({
+    addToLibrary: state.addToLibrary,
+    removeFromLibrary: state.removeFromLibrary,
     isInLibrary: state.isInLibrary
   }), shallow);
 
@@ -507,13 +508,18 @@ export function VidlinkPlayer({
                 playerActions.setMuted(newState);
                 dispatchCommand('mute', newState);
               }}
-              onToggleLibrary={() => toggleInLibrary({
-                id: tmdbId,
-                type,
-                title: content?.title || 'Untitled',
-                poster: content?.poster || '',
-                backdrop: content?.backdrop || '',
-              })}
+              onToggleLibrary={() =>
+                isInLibrary(tmdbId)
+                  ? removeFromLibrary(tmdbId)
+                  : addToLibrary({
+                      contentId: tmdbId,
+                      type: type as any,
+                      title: content?.title || 'Untitled',
+                      poster: content?.poster || '',
+                      backdrop: content?.backdrop || '',
+                      favorite: false,
+                    })
+              }
               onDownload={() => {}}
               onToggleSettings={() => {}}
               onTogglePiP={() => {}}

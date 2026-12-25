@@ -4,6 +4,14 @@ import { QueryProvider } from '@/components/providers/QueryProvider';
 import { ShortcutProvider } from '@/components/providers/ShortcutProvider';
 import dynamic from 'next/dynamic';
 const ContentModal = dynamic(() => import('@/components/content/ContentModal'), { ssr: false });
+const TrailerModal = dynamic(
+  () => import('@/components/player/TrailerModal').then((m) => m.TrailerModal),
+  { ssr: false }
+);
+const ExternalBrowserModal = dynamic(
+  () => import('@/components/Common/ExternalBrowserModal').then((m) => m.ExternalBrowserModal),
+  { ssr: false }
+);
 import { ErrorBoundary } from '@/components/ErrorBoundary';
 import { logger } from '@/lib/logger';
 import { ExperimentProvider } from './ExperimentProvider';
@@ -11,16 +19,13 @@ import { useEffect } from 'react';
 import { CloudSyncService } from '@/services/cloudSyncService';
 import { useAuthStore } from '@/lib/stores/authStore';
 
-import { TrailerModal } from '@/components/player/TrailerModal';
-import { ExternalBrowserModal } from '@/components/Common/ExternalBrowserModal';
-
 export function AppProviders({ children }: { children: React.ReactNode }) {
   const { isAuthenticated } = useAuthStore();
 
   useEffect(() => {
     if (isAuthenticated) {
       CloudSyncService.pullFromCloud();
-      CloudSyncService.initBackgroundSync();
+      return CloudSyncService.initBackgroundSync();
     }
   }, [isAuthenticated]);
   return (

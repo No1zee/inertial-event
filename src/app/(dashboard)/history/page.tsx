@@ -5,7 +5,42 @@ import { motion } from 'framer-motion';
 import { useWatchHistory, useWatchHistoryActions } from '@/lib/stores/localDataStore';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { Trash2, Play, Calendar, Clock } from 'lucide-react';
-import { formatDistanceToNow } from 'date-fns';
+
+const RELATIVE_TIME_FORMATTER = new Intl.RelativeTimeFormat('en', { numeric: 'auto' });
+
+function formatRelativeTime(input: Date | number | string): string {
+  const timestamp = input instanceof Date ? input.getTime() : new Date(input).getTime();
+  if (Number.isNaN(timestamp)) return 'recently';
+
+  const diffSeconds = Math.round((timestamp - Date.now()) / 1000);
+  const absSeconds = Math.abs(diffSeconds);
+
+  if (absSeconds < 60) {
+    return RELATIVE_TIME_FORMATTER.format(diffSeconds, 'second');
+  }
+  const diffMinutes = Math.round(diffSeconds / 60);
+  if (Math.abs(diffMinutes) < 60) {
+    return RELATIVE_TIME_FORMATTER.format(diffMinutes, 'minute');
+  }
+  const diffHours = Math.round(diffMinutes / 60);
+  if (Math.abs(diffHours) < 24) {
+    return RELATIVE_TIME_FORMATTER.format(diffHours, 'hour');
+  }
+  const diffDays = Math.round(diffHours / 24);
+  if (Math.abs(diffDays) < 7) {
+    return RELATIVE_TIME_FORMATTER.format(diffDays, 'day');
+  }
+  const diffWeeks = Math.round(diffDays / 7);
+  if (Math.abs(diffWeeks) < 4) {
+    return RELATIVE_TIME_FORMATTER.format(diffWeeks, 'week');
+  }
+  const diffMonths = Math.round(diffDays / 30);
+  if (Math.abs(diffMonths) < 12) {
+    return RELATIVE_TIME_FORMATTER.format(diffMonths, 'month');
+  }
+  const diffYears = Math.round(diffDays / 365);
+  return RELATIVE_TIME_FORMATTER.format(diffYears, 'year');
+}
 
 export default function HistoryPage() {
   const history = useWatchHistory();
@@ -92,7 +127,7 @@ export default function HistoryPage() {
                     <span className="opacity-30">•</span>
                     <span className="flex items-center gap-1">
                       <Calendar size={10} />
-                      {formatDistanceToNow(item.lastWatched, { addSuffix: true })}
+                      {formatRelativeTime(item.lastWatched)}
                     </span>
                   </div>
                 </div>

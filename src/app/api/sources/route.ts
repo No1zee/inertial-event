@@ -11,22 +11,44 @@ export async function GET(request: NextRequest) {
   const title = searchParams.get('title') || '';
   const audioPreference = searchParams.get('audioPreference') || 'dub';
 
+  if (!id || !id.trim()) {
+    return NextResponse.json({ error: 'Missing required parameter: id' }, { status: 400 });
+  }
+
+  if (!type || !/^[a-zA-Z0-9_-]+$/.test(type)) {
+    return NextResponse.json({ error: 'Invalid or missing parameter: type' }, { status: 400 });
+  }
+
   const backendUrl = process.env.NEXT_PUBLIC_API_URL || '';
-  
+
   if (!backendUrl) {
     console.warn('[SourcesProxy] NEXT_PUBLIC_API_URL is not set. Returning empty sources.');
     return NextResponse.json({ sources: [], subtitles: [] });
   }
 
-  const targetUrl = `${backendUrl}/api/sources?id=${id}&type=${type}&season=${season}&episode=${episode}&title=${encodeURIComponent(title)}&audioPreference=${audioPreference}`;
+  let targetUrl: URL;
+  try {
+    targetUrl = new URL('/api/sources', backendUrl);
+  } catch {
+    console.error('[SourcesProxy] Invalid NEXT_PUBLIC_API_URL configuration.');
+    return NextResponse.json({ error: 'Invalid backend URL configuration' }, { status: 500 });
+  }
 
-  console.log(`[SourcesProxy] Fetching from: ${targetUrl}`);
+  targetUrl.searchParams.set('id', id.trim());
+  targetUrl.searchParams.set('type', type);
+  targetUrl.searchParams.set('season', season);
+  targetUrl.searchParams.set('episode', episode);
+  targetUrl.searchParams.set('title', title);
+  targetUrl.searchParams.set('audioPreference', audioPreference);
+
+  console.log(`[SourcesProxy] Fetching from: ${targetUrl.toString()}`);
 
   try {
-    const response = await fetch(targetUrl, {
+    const response = await fetch(targetUrl.toString(), {
       headers: {
         'Accept': 'application/json',
       },
+      signal: AbortSignal.timeout(15000),
       next: { revalidate: 3600 } // Cache for 1 hour
     });
 

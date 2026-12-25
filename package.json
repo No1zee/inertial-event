@@ -4,7 +4,7 @@
     "description": "An AI-powered video streaming platform leveraging next-gen semantic discovery.",
     "private": true,
     "engines": {
-        "node": ">=20.0.0"
+        "node": "24.x"
     },
     "main": "electron/main.js",
     "build": {

@@ -5,6 +5,9 @@ import { useAuthStore } from '../lib/stores/authStore';
 
 // Simple debounce to prevent spamming the backend on every second of video watched
 let syncTimeout: NodeJS.Timeout | null = null;
+let isHydrating = false;
+let unsubscribeLocalData: (() => void) | null = null;
+let unsubscribePreferences: (() => void) | null = null;
 const SYNC_DEBOUNCE_MS = 10000; // 10 seconds
 
 const LOG_PREFIX = '[CloudSync]';
@@ -52,31 +55,36 @@ export const CloudSyncService = {
       if (appState && typeof appState === 'object') {
         log('info', 'Hydrating local stores from cloud payload…', Object.keys(appState));
 
-        // Restore Unified Data Store
-        const { importData } = useLocalDataStore.getState();
-        if (appState.unifiedData) {
-          importData(JSON.stringify(appState.unifiedData));
-          log('warn', 'Legacy unifiedData structure detected — local migration recommended.');
-        }
+        isHydrating = true;
+        try {
+          // Restore Unified Data Store
+          const { importData } = useLocalDataStore.getState();
+          if (appState.unifiedData) {
+            importData(JSON.stringify(appState.unifiedData));
+            log('warn', 'Legacy unifiedData structure detected — local migration recommended.');
+          }
 
-        // Restore Preferences
-        if (appState.preferences) {
-          const {
-            setVisualBoost,
-            setAtmosphereIntensity,
-            setStillWatchingEnabled,
-          } = usePreferencesStore.getState();
+          // Restore Preferences
+          if (appState.preferences) {
+            const {
+              setVisualBoost,
+              setAtmosphereIntensity,
+              setStillWatchingEnabled,
+            } = usePreferencesStore.getState();
 
-          if (appState.preferences.visualBoost !== undefined) {
-            setVisualBoost(appState.preferences.visualBoost);
+            if (appState.preferences.visualBoost !== undefined) {
+              setVisualBoost(appState.preferences.visualBoost);
+            }
+            if (appState.preferences.atmosphereIntensity !== undefined) {
+              setAtmosphereIntensity(appState.preferences.atmosphereIntensity);
+            }
+            if (appState.preferences.stillWatchingEnabled !== undefined) {
+              setStillWatchingEnabled(appState.preferences.stillWatchingEnabled);
+            }
+            log('info', 'Preferences restored from cloud.', appState.preferences);
           }
-          if (appState.preferences.atmosphereIntensity !== undefined) {
-            setAtmosphereIntensity(appState.preferences.atmosphereIntensity);
-          }
-          if (appState.preferences.stillWatchingEnabled !== undefined) {
-            setStillWatchingEnabled(appState.preferences.stillWatchingEnabled);
-          }
-          log('info', 'Preferences restored from cloud.', appState.preferences);
+        } finally {
+          isHydrating = false;
         }
 
         log('info', 'Successfully pulled and hydrated from cloud.');
@@ -172,8 +180,20 @@ export const CloudSyncService = {
    * Start the background observer that listens to local changes
    * and automatically queues them for upload.
    */
-  initBackgroundSync() {
-    useLocalDataStore.subscribe((state, prevState) => {
+  initBackgroundSync(): () => void {
+    // Tear down any existing subscriptions so repeated calls are idempotent
+    if (unsubscribeLocalData) {
+      unsubscribeLocalData();
+      unsubscribeLocalData = null;
+    }
+    if (unsubscribePreferences) {
+      unsubscribePreferences();
+      unsubscribePreferences = null;
+    }
+
+    unsubscribeLocalData = useLocalDataStore.subscribe((state, prevState) => {
+      if (isHydrating) return;
+
       const historyChanged = state.watchHistory !== prevState.watchHistory;
       const libraryChanged = state.library !== prevState.library;
       const collectionsChanged = state.collections !== prevState.collections;
@@ -184,7 +204,9 @@ export const CloudSyncService = {
       }
     });
 
-    usePreferencesStore.subscribe((state, prevState) => {
+    unsubscribePreferences = usePreferencesStore.subscribe((state, prevState) => {
+      if (isHydrating) return;
+
       const atmoChanged = state.atmosphereIntensity !== prevState.atmosphereIntensity;
       const boostChanged = state.visualBoost !== prevState.visualBoost;
       const stillWatchingChanged = state.stillWatchingEnabled !== prevState.stillWatchingEnabled;
@@ -195,5 +217,21 @@ export const CloudSyncService = {
     });
 
     log('info', 'Background sync observer initialized.');
+
+    return () => {
+      if (unsubscribeLocalData) {
+        unsubscribeLocalData();
+        unsubscribeLocalData = null;
+      }
+      if (unsubscribePreferences) {
+        unsubscribePreferences();
+        unsubscribePreferences = null;
+      }
+      if (syncTimeout) {
+        clearTimeout(syncTimeout);
+        syncTimeout = null;
+      }
+      log('info', 'Background sync observer cleaned up.');
+    };
   },
 };

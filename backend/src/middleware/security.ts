@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import rateLimit from 'express-rate-limit';
 import helmet from 'helmet';
 import { Request, Response, NextFunction } from 'express';
@@ -79,16 +80,15 @@ export const helmetConfig = helmet({
 
 // Input validation middleware
 export const validateInput = (req: Request, res: Response, next: NextFunction) => {
-  // Check for common injection patterns
+  // Check for common injection patterns (no /g flag to avoid stateful lastIndex bug)
   const suspiciousPatterns = [
-    /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, // XSS
-    /('|(\\')|(;)|(\%27)|(\%3B))/gi, // SQL injection
-    /((\%3C)|<)((\%2F)|\/)*[a-z0-9\%]+((\%3E)|>)/gi, // HTML injection
-    /eval\s*\(/gi, // Code injection
-    /javascript:/gi, // JavaScript protocol
-    /vbscript:/gi, // VBScript protocol
-    /onload\s*=/gi, // Event handler injection
-    /onerror\s*=/gi, // Error handler injection
+    /<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/i, // XSS
+    /((\%3C)|<)((\%2F)|\/)*[a-z0-9\%]+((\%3E)|>)/i, // HTML injection
+    /eval\s*\(/i, // Code injection
+    /javascript:/i, // JavaScript protocol
+    /vbscript:/i, // VBScript protocol
+    /onload\s*=/i, // Event handler injection
+    /onerror\s*=/i, // Error handler injection
   ];
 
   const checkValue = (value: any): boolean => {
@@ -120,17 +120,30 @@ export const corsOptions = {
     // Allow requests with no origin (like mobile apps or curl requests)
     if (!origin) return callback(null, true);
 
-    const allowedOrigins = [
-      process.env.FRONTEND_URL || 'http://localhost:3000',
-      'https://vercel.app',
-      'https://netlify.app'
-    ];
-
-    if (process.env.NODE_ENV === 'development') {
-      allowedOrigins.push('http://localhost:3000', 'http://localhost:3001');
+    let parsedOrigin: URL;
+    try {
+      parsedOrigin = new URL(origin);
+    } catch {
+      return callback(new Error('Not allowed by CORS'));
     }
 
-    if (allowedOrigins.some(allowed => origin?.includes(allowed))) {
+    const allowedOrigins = new Set<string>([
+      process.env.FRONTEND_URL || 'http://localhost:3000',
+    ]);
+
+    if (process.env.NODE_ENV === 'development') {
+      allowedOrigins.add('http://localhost:3000');
+      allowedOrigins.add('http://localhost:3001');
+    }
+
+    const hostname = parsedOrigin.hostname;
+    const isAllowedSuffix =
+      hostname === 'vercel.app' ||
+      hostname.endsWith('.vercel.app') ||
+      hostname === 'netlify.app' ||
+      hostname.endsWith('.netlify.app');
+
+    if (allowedOrigins.has(parsedOrigin.origin) || isAllowedSuffix) {
       callback(null, true);
     } else {
       callback(new Error('Not allowed by CORS'));
@@ -209,8 +222,8 @@ export const sessionSecurity = (req: Request, res: Response, next: NextFunction)
   res.setHeader('X-XSS-Protection', '1; mode=block');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   
-  // Add security nonce for CSP if needed
-  const nonce = Buffer.from(Math.random().toString()).toString('base64');
+  // Add cryptographically secure nonce for CSP if needed
+  const nonce = crypto.randomBytes(16).toString('base64');
   res.locals.nonce = nonce;
   
   next();

@@ -66,7 +66,7 @@ const RAIL_CONFIGS: RailConfig[] = [
   {
     id: 'adult_swim',
     title: 'Adult Swim Collection',
-    fetcher: () => contentApi.getAdultSwimOriginals(),
+    fetcher: () => contentApi.getAdultSwimOriginals('animated'),
     aspectRatio: '16:9' as const,
     providerId: 'adult-swim',
   },

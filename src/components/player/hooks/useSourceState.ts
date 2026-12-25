@@ -284,7 +284,7 @@ export function useSourceState({
           setIsSearchingSources(false);
           
           if (result && result.sources.length > 0) {
-            console.log(`[useSourceState] Sources discovered:`, result.sources.map(s => `${s.type}:${s.provider}`));
+            console.log(`[useSourceState] Sources discovered:`, result.sources.map(s => `${s.type}:${(s as SourceItem).provider ?? 'unknown'}`));
             let prioritizedSources = [...result.sources];
             if (globalPrefs.av1MasterStream) {
               prioritizedSources.sort((a, b) => {

@@ -17,8 +17,6 @@ import { LivingBackground } from '../components/layout/LivingBackground';
 import { SeriesTracker } from '../components/Common/SeriesTracker';
 import { RouteInterceptor } from '../components/Common/RouteInterceptor';
 import { Toaster } from 'sonner';
-import { Analytics } from '@vercel/analytics/react';
-import { SpeedInsights } from '@vercel/speed-insights/next';
 
 const outfit = Outfit({
   subsets: ['latin'],
@@ -149,8 +147,15 @@ export default function RootLayout({
             __html: `
               window.addEventListener('error', function(e) {
                 if (e.message && (e.message.includes('Loading chunk') || e.message.includes('ChunkLoadError'))) {
-                  console.warn('[NovaStream] ChunkLoadError detected. Rehydrating session...');
-                  window.location.reload();
+                  try {
+                    if (!sessionStorage.getItem('ag_chunk_reload')) {
+                      sessionStorage.setItem('ag_chunk_reload', 'true');
+                      console.warn('[NovaStream] ChunkLoadError detected. Rehydrating session...');
+                      window.location.reload();
+                    }
+                  } catch (err) {
+                    console.warn('[NovaStream] Unable to access sessionStorage for chunk reload guard.', err);
+                  }
                 }
               }, true);
             `
@@ -164,8 +169,6 @@ export default function RootLayout({
           <BrowserInit />
           {process.env.NODE_ENV === 'development' && <StatsOverlay />}
           {children}
-          <Analytics />
-          <SpeedInsights />
         </AppProviders>
       </body>
     </html>

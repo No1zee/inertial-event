@@ -6,15 +6,26 @@ import { MOCK_USER_LIBRARY } from '../data/MockContent.js';
 // Helper to check DB status
 const isDbConnected = () => mongoose.connection.readyState === 1;
 
+// Helper to safely extract authenticated user ID
+const getUserId = (req: Request): string | null => {
+    const user = (req as any).user;
+    return user?.id ?? user?.userId ?? null;
+};
+
 export const addToLibrary = async (req: Request, res: Response) => {
     try {
-        if (!isDbConnected()) {
-            // Mock success
-            return res.json({ message: 'Added to library (Mock)', library: [...MOCK_USER_LIBRARY.watchlist, req.body.contentId] });
+        const { contentId } = req.body ?? {};
+        if (!contentId) {
+            return res.status(400).json({ error: 'contentId is required' });
         }
 
-        const { contentId } = req.body;
-        const userId = (req as any).user.id;
+        if (!isDbConnected()) {
+            // Mock success
+            return res.json({ message: 'Added to library (Mock)', library: [...MOCK_USER_LIBRARY.watchlist, contentId] });
+        }
+
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
         const user = await (User as any).findById(userId);
         if (!user) return res.status(404).json({ error: 'User not found' });
@@ -32,12 +43,17 @@ export const addToLibrary = async (req: Request, res: Response) => {
 
 export const removeFromLibrary = async (req: Request, res: Response) => {
     try {
+        const { contentId } = req.body ?? {};
+        if (!contentId) {
+            return res.status(400).json({ error: 'contentId is required' });
+        }
+
         if (!isDbConnected()) {
             return res.json({ message: 'Removed from library (Mock)', library: MOCK_USER_LIBRARY.watchlist });
         }
 
-        const { contentId } = req.body;
-        const userId = (req as any).user.id;
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
         const user = await (User as any).findById(userId);
         if (!user) return res.status(404).json({ error: 'User not found' });
@@ -57,7 +73,9 @@ export const getLibrary = async (req: Request, res: Response) => {
             return res.json(MOCK_USER_LIBRARY.watchlist);
         }
 
-        const userId = (req as any).user.id;
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
         const user = await (User as any).findById(userId).populate('library');
         if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -74,7 +92,8 @@ export const updatePreferences = async (req: Request, res: Response) => {
         }
 
         const { preferences } = req.body;
-        const userId = (req as any).user.id;
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
         const user = await (User as any).findByIdAndUpdate(userId, { preferences }, { new: true });
         res.json(user?.preferences);
@@ -89,7 +108,9 @@ export const getSyncState = async (req: Request, res: Response) => {
             return res.json({});
         }
 
-        const userId = (req as any).user.id;
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
+
         const user = await (User as any).findById(userId).select('appState');
         if (!user) return res.status(404).json({ error: 'User not found' });
 
@@ -106,7 +127,8 @@ export const updateSyncState = async (req: Request, res: Response) => {
         }
 
         const { appState } = req.body;
-        const userId = (req as any).user.id;
+        const userId = getUserId(req);
+        if (!userId) return res.status(401).json({ error: 'Unauthorized' });
 
         const user = await (User as any).findByIdAndUpdate(userId, { appState }, { new: true });
         if (!user) return res.status(404).json({ error: 'User not found' });

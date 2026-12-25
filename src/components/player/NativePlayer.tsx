@@ -336,7 +336,7 @@ export default function NativePlayer({
             contentId, 
             title, 
             poster: poster || '', 
-            backdrop: backdrop || '', 
+            backdrop: poster || '', 
             type: type as any,
             favorite: false
           })}
@@ -513,46 +513,39 @@ function MediaUIInner({
         onNext={onNext}
         onPrev={onPrev}
         onTogglePlay={() => {
-          if (!canPlay) return;
+          if (!canPlay || !player) return;
           playing ? player.pause() : player.play();
         }}
         onSeek={(time) => {
-          if (!canPlay) return;
+          if (!canPlay || !player) return;
           player.currentTime = time;
         }}
         onVolumeChange={(v) => {
-          if (!canPlay) return;
+          if (!canPlay || !player) return;
           player.volume = v;
         }}
         onToggleMute={() => {
-          if (!canPlay) return;
+          if (!canPlay || !player) return;
           player.muted = !muted;
         }}
-        onToggleLibrary={onToggleLibrary}
         onDownload={() => downloadUrl && window.open(downloadUrl, '_blank')}
         onToggleSettings={() => {
           if (!canPlay) return;
           setShowSettings(!showSettings);
         }}
         onTogglePiP={() => {
-          if (!canPlay) return;
+          if (!canPlay || !player) return;
           player.enterPictureInPicture();
         }}
         onToggleCast={() => {
           if (!canPlay) return;
           setShowCast(true);
         }}
-        onNext={onNext}
-        onPrev={onPrev}
         onSeasonChange={onSeasonChange}
         onEpisodeChange={onEpisodeChange}
         onToggleFullscreen={() => {
           if (!canPlay) return;
-          if (player.fullscreen.active) {
-            player.fullscreen.exit();
-          } else {
-            player.fullscreen.enter();
-          }
+          remote.toggleFullscreen();
         }}
         onToggleLounge={() => {
           if (!canPlay) return;
@@ -618,7 +611,7 @@ function MediaUIInner({
             }))
         }
         qualities={qualities.map(q => ({
-          label: q.label,
+          label: `${q.height}p`,
           height: q.height,
           active: q.selected,
         }))}
