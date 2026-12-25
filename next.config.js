@@ -58,14 +58,11 @@ const nextConfig = {
     'dashjs'
   ],
   turbopack: {}, // Silence Next.js 16 Turbopack/Webpack mismatch error
-  webpack: (config, options) => {
-    // Keep webpack aliases for non-turbopack environments
-    config.resolve.alias = {
-      ...config.resolve.alias,
-      'react-hook-form': path.join(__dirname, 'node_modules/react-hook-form/dist/index.cjs.js'),
-      'tailwind-merge': path.join(__dirname, 'node_modules/tailwind-merge/dist/es5/bundle-cjs.js'),
+  webpack: (config) => {
+    config.watchOptions = {
+      ...config.watchOptions,
+      ignored: /node_modules|backend|electron|installer|artifacts|docs|tests|playwright-report|test-results|\.git/,
     };
-
     return config;
   },
 
