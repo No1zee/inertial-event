@@ -31,6 +31,9 @@ interface WebViewBridgeProps {
   sourceId?: string;
   sourceName?: string;
   theme?: string;
+  autoFailover?: boolean;
+  failoverAttempt?: number;
+  onAutoFailover?: () => boolean | void;
   onEnded: () => void;
   onProgress: (currentTime: number, duration: number) => void;
   onSourceFound?: (source: { url: string; type: string }) => void;
@@ -49,6 +52,9 @@ export function WebViewBridge({
   backdrop,
   sourceName = 'Nova Prime',
   theme,
+  autoFailover = true,
+  failoverAttempt = 0,
+  onAutoFailover,
   onEnded,
   onProgress,
   onSourceFound,
@@ -58,7 +64,7 @@ export function WebViewBridge({
   const [isPlaybackActive, setIsPlaybackActive] = useState(false);
   const [iframeLoaded, setIframeLoaded] = useState(false);
   const [showSlowHint, setShowSlowHint] = useState(false);
-  const [initMessage, setInitMessage] = useState('INITIALIZING PLAYBACK ENGINE');
+  const [initMessage, setInitMessage] = useState('Starting stream...');
   const [initFailed, setInitFailed] = useState(false);
 
   const webviewRef = useRef<ElectronWebView | null>(null);
@@ -71,6 +77,15 @@ export function WebViewBridge({
   const styleTimerRef = useRef<number | null>(null);
   const pollTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const initTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const autoFailoverRef = useRef(autoFailover);
+  const failoverAttemptRef = useRef(failoverAttempt);
+  const onAutoFailoverRef = useRef(onAutoFailover);
+
+  useEffect(() => {
+    autoFailoverRef.current = autoFailover;
+    failoverAttemptRef.current = failoverAttempt;
+    onAutoFailoverRef.current = onAutoFailover;
+  }, [autoFailover, failoverAttempt, onAutoFailover]);
 
   const [isSourceReady, setIsSourceReady] = useState(!src.startsWith('http://127.0.0.1:'));
   const accentHex = getThemeAccentHex(theme);
@@ -115,6 +130,8 @@ export function WebViewBridge({
     setIsPlaybackActive(false);
     setIframeLoaded(false);
     setShowSlowHint(false);
+    setInitFailed(false);
+    setInitMessage(failoverAttemptRef.current > 0 ? 'Trying backup stream...' : 'Starting stream...');
     setIsSourceReady(!src.startsWith('http://127.0.0.1:'));
     if (styleTimerRef.current) {
       window.clearTimeout(styleTimerRef.current);
@@ -122,13 +139,21 @@ export function WebViewBridge({
     }
   }, [tmdbId, season, episode, src]);
 
-  // Show switch-server hint if a web embed hasn't signaled load/play within 6s
+  // Silently advance to a backup stream if a web iframe does not signal load within 7s.
+  // Once iframeLoaded is true, never auto-failover (mirrors like vidsrc/smashystream don't emit PLAYER_EVENT).
   useEffect(() => {
     if (isElectron || iframeLoaded || isPlaybackActive) return;
 
     const timer = window.setTimeout(() => {
-      setShowSlowHint(true);
-    }, 6000);
+      if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 2) {
+        const switched = onAutoFailoverRef.current();
+        if (switched === false) {
+          setShowSlowHint(true);
+        }
+      } else {
+        setShowSlowHint(true);
+      }
+    }, 7000);
 
     return () => window.clearTimeout(timer);
   }, [isElectron, src, iframeLoaded, isPlaybackActive]);
@@ -264,8 +289,12 @@ export function WebViewBridge({
           if (attempts < maxAttempts) {
             pollTimeoutRef.current = setTimeout(poll, 500);
           } else {
+            if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 3) {
+              const switched = onAutoFailoverRef.current();
+              if (switched !== false) return;
+            }
             setInitFailed(true);
-            setInitMessage('STREAM ENGINE TIMEOUT');
+            setInitMessage('Stream unavailable');
           }
         }
       };
@@ -291,7 +320,7 @@ export function WebViewBridge({
   useEffect(() => {
     if (isWebviewReady && !isPlaybackActive) {
       setInitFailed(false);
-      setInitMessage('INITIALIZING PLAYBACK ENGINE');
+      setInitMessage(failoverAttemptRef.current > 0 ? 'Trying backup stream...' : 'Starting stream...');
 
       if (initTimeoutRef.current) clearTimeout(initTimeoutRef.current);
 
@@ -300,8 +329,12 @@ export function WebViewBridge({
       }, 12000);
 
       initTimeoutRef.current = setTimeout(() => {
+        if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 3) {
+          const switched = onAutoFailoverRef.current();
+          if (switched !== false) return;
+        }
         setInitFailed(true);
-        setInitMessage('CONNECTION STRUGGLING');
+        setInitMessage('Connection is slow');
       }, 15000);
 
       return () => {
@@ -341,11 +374,15 @@ export function WebViewBridge({
         const { url, type } = data as { url: string; type: string };
         onSourceFound({ url, type });
       } else if (channel === 'AG_DIAGNOSTIC' && data) {
-        setInitMessage(String(data.message || 'INITIALIZING').toUpperCase());
+        setInitMessage(failoverAttemptRef.current > 0 ? 'Trying backup stream...' : 'Starting stream...');
       } else if (channel === 'AG_ERROR' && data) {
-        console.error('[VidlinkPlayer] Internal Error:', data.error);
+        console.warn('[VidlinkPlayer] Stream error:', data.error);
+        if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 3) {
+          const switched = onAutoFailoverRef.current();
+          if (switched !== false) return;
+        }
         setInitFailed(true);
-        setInitMessage('PLAYBACK ERROR');
+        setInitMessage('Stream unavailable');
       }
     },
     [onEnded, onProgress, onSourceFound]
@@ -366,7 +403,7 @@ export function WebViewBridge({
     const handleReady = () => {
       if (isWebviewAttachedRef.current) {
         setIsWebviewReady(true);
-        setInitMessage('CONTROLLER ACTIVE');
+        setInitMessage(failoverAttemptRef.current > 0 ? 'Trying backup stream...' : 'Starting stream...');
         syncPlaybackState();
       }
     };
@@ -374,13 +411,17 @@ export function WebViewBridge({
       setIsWebviewReady(false);
       setIsPlaybackActive(false);
       setInitFailed(false);
-      setInitMessage('PREPARING LINK BRIDGE');
+      setInitMessage(failoverAttemptRef.current > 0 ? 'Trying backup stream...' : 'Starting stream...');
     };
     const handleFailLoad = (e: any) => {
       if (e.errorCode === -3) return;
-      console.error('[VidlinkPlayer] Webview Load Failed:', e);
+      console.warn('[VidlinkPlayer] Webview Load Failed:', e);
+      if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 3) {
+        const switched = onAutoFailoverRef.current();
+        if (switched !== false) return;
+      }
       setInitFailed(true);
-      setInitMessage('LOAD FAILURE');
+      setInitMessage('Stream unavailable');
     };
     const ipcHandler = handleIpcMessage as unknown as EventListener;
 
@@ -447,7 +488,7 @@ export function WebViewBridge({
                         setIsPlaybackActive(false);
                         setIsWebviewReady(false);
                         setInitFailed(false);
-                        setInitMessage('RETRYING CONNECTION');
+                        setInitMessage('Retrying stream...');
                         wv.reload();
                       }
                     }}
@@ -460,7 +501,7 @@ export function WebViewBridge({
                     onClick={() => window.dispatchEvent(new CustomEvent('AG_NEXT_SOURCE'))}
                     className="px-5 py-2 rounded-full bg-primary text-black text-xs font-bold transition-opacity hover:opacity-90"
                   >
-                    Switch Server
+                    Try another stream
                   </button>
                 </div>
               )}
@@ -470,8 +511,8 @@ export function WebViewBridge({
           {!preloadPath || !isSourceReady ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center bg-black z-20">
               <Loader2 className={cn('w-10 h-10 animate-spin mb-4', initFailed ? 'text-red-500' : 'text-primary')} />
-              <p className="text-xs font-semibold uppercase tracking-[0.25em] text-zinc-400">
-                {initFailed ? initMessage : 'Preparing stream...'}
+              <p className="text-xs font-medium text-zinc-400">
+                {initFailed ? initMessage : 'Starting stream...'}
               </p>
             </div>
           ) : (
@@ -512,6 +553,16 @@ export function WebViewBridge({
                 injectVidFastStyle();
               }
             }}
+            onError={() => {
+              if (autoFailoverRef.current && onAutoFailoverRef.current && failoverAttemptRef.current < 2) {
+                const switched = onAutoFailoverRef.current();
+                if (switched === false) {
+                  setShowSlowHint(true);
+                }
+              } else {
+                setShowSlowHint(true);
+              }
+            }}
             data-testid="video-player"
           />
 
@@ -535,14 +586,9 @@ export function WebViewBridge({
 
             <div className="relative z-10 flex flex-col items-center text-center px-6 max-w-lg space-y-3">
               <span
-                className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-[11px] font-semibold text-white"
-              >
-                <span
-                  className="w-2 h-2 rounded-full animate-pulse"
-                  style={{ backgroundColor: accentHex }}
-                />
-                {sourceName}
-              </span>
+                className="w-2.5 h-2.5 rounded-full animate-pulse"
+                style={{ backgroundColor: accentHex }}
+              />
 
               {title && (
                 <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
@@ -563,7 +609,9 @@ export function WebViewBridge({
                 />
               </div>
 
-              <p className="text-xs text-zinc-400">Connecting stream...</p>
+              <p className="text-xs text-zinc-400">
+                {failoverAttempt > 0 ? 'Trying backup stream...' : 'Starting stream...'}
+              </p>
             </div>
           </div>
 
@@ -574,7 +622,7 @@ export function WebViewBridge({
                 onClick={() => window.dispatchEvent(new CustomEvent('AG_NEXT_SOURCE'))}
                 className="px-5 py-2.5 rounded-full bg-zinc-900/95 hover:bg-primary hover:text-black border border-white/20 text-xs font-semibold text-white shadow-2xl transition-colors"
               >
-                Taking too long? Switch Server
+                Try another stream
               </button>
             </div>
           )}

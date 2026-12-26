@@ -10,6 +10,8 @@ import { Content, SeasonDetails } from '@/lib/types/content';
 import { EpisodeNavigator } from '@/components/content/EpisodeNavigator';
 import { LoungeOverlay } from '@/components/social/LoungeOverlay';
 import PostPlayOverlay from '@/components/player/overlay/PostPlayOverlay';
+import { TorrentsDrawer } from '@/components/player/controls/TorrentsDrawer';
+import { useTorrentSources } from '@/hooks/useTorrentSources';
 import { AnimatePresence } from 'framer-motion';
 
 const VidlinkPlayer = dynamic(
@@ -40,6 +42,12 @@ function WatchContent() {
   const [showUI, setShowUI] = useState(true);
   const [showEpisodeNavigator, setShowEpisodeNavigator] = useState(false);
   const [showLounge, setShowLounge] = useState(false);
+  const [showTorrents, setShowTorrents] = useState(false);
+  const [activeSourceMeta, setActiveSourceMeta] = useState<{
+    sourceId: string;
+    isDirect: boolean;
+    provider?: string;
+  }>({ sourceId: 'vidlink', isDirect: false });
 
   const uiTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isNavigatingRef = useRef(false);
@@ -115,6 +123,9 @@ function WatchContent() {
       } else if (key === 'e' && type !== 'movie') {
         setShowEpisodeNavigator((prev) => !prev);
         handleActivity();
+      } else if (key === 't') {
+        setShowTorrents((prev) => !prev);
+        handleActivity();
       } else if (key === 'i' || e.key === ' ') {
         handleActivity();
       }
@@ -140,6 +151,15 @@ function WatchContent() {
 
   const { data: seasonData } = useSeasonDetails(id || '', currentSeason, type, type !== 'movie');
   const seasonDetails = seasonData as SeasonDetails | null;
+
+  const normalizedWatchId = (id || '').replace('tmdb_', '');
+  const torrentState = useTorrentSources({
+    tmdbId: normalizedWatchId,
+    type,
+    season: currentSeason,
+    episode: currentEpisode,
+    enabled: Boolean(normalizedWatchId) && showTorrents,
+  });
 
   const handleNext = React.useCallback(() => {
     if (type === 'movie' || isNavigatingRef.current) return;
@@ -265,6 +285,10 @@ function WatchContent() {
         onBack={handleBack}
         onLogClick={content?.seasonsList ? () => setShowEpisodeNavigator(true) : undefined}
         onLoungeClick={() => setShowLounge(true)}
+        onTorrentsClick={() => setShowTorrents(true)}
+        torrentCount={torrentState.torrents.length}
+        activeSourceId={activeSourceMeta.sourceId}
+        isDirectStream={activeSourceMeta.isDirect}
       />
 
       <main className="flex-1 w-full relative overflow-hidden min-h-0">
@@ -283,6 +307,7 @@ function WatchContent() {
           onEpisodeChange={(e) => navigateToEpisode(currentSeason, Number(e))}
           showUI={showUI}
           initialSource={source}
+          onActiveSourceChange={setActiveSourceMeta}
         />
       </main>
 
@@ -326,6 +351,23 @@ function WatchContent() {
         show={showLounge}
         onClose={() => setShowLounge(false)}
         roomUrl={typeof window !== 'undefined' ? window.location.href : ''}
+      />
+
+      <TorrentsDrawer
+        show={showTorrents}
+        onClose={() => setShowTorrents(false)}
+        torrents={torrentState.torrents}
+        isLoading={torrentState.isLoading}
+        isFetching={torrentState.isFetching}
+        error={torrentState.error}
+        onRefresh={() => {
+          void torrentState.refetch();
+        }}
+        debridConfig={torrentState.debridConfig}
+        setDebridConfig={torrentState.setDebridConfig}
+        hasDebrid={torrentState.hasDebrid}
+        resolveDebridStream={torrentState.resolveDebridStream}
+        title={content?.title}
       />
     </div>
   );

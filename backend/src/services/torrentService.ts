@@ -11,9 +11,8 @@ class TorrentService {
     
     // YTS Mirror List (Sequential fallback for DNS/ISP blocks)
     private readonly YTS_MIRRORS = [
-        'https://yts.rs',
-        'https://yts.lt',
-        'https://yify-movies.net'
+        'https://movies-api.accel.li',
+        'https://yts.lt'
     ];
 
     // Debug Helper (Safely logs to stdout in serverless)
@@ -149,7 +148,7 @@ class TorrentService {
             this.log(`Querying Torrentio: ${endpoint}`);
             
             try {
-                const response = await axios.get(endpoint);
+                const response = await axios.get(endpoint, { timeout: 5000 });
                 const streams = response.data.streams || [];
                 console.log(`[TorrentService] Found ${streams.length} Torrentio streams.`);
                 this.log(`Torrentio streams raw: ${streams.length}`);

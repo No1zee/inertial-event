@@ -33,6 +33,9 @@ export interface PlayerPreferences {
   stillWatchingEnabled: boolean;
   diagnosticsEnabled: boolean;
   bufferStrategy: 'standard' | 'aggressive' | 'minimal';
+  sourceSelectionMode: 'auto' | 'manual';
+  autoFailover: boolean;
+  preferTorrents: boolean;
 }
 
 export interface SubtitlePreferences {
@@ -130,6 +133,9 @@ interface UserPreferencesStore
   setStillWatchingEnabled: (enabled: boolean) => void;
   setDiagnosticsEnabled: (enabled: boolean) => void;
   setBufferStrategy: (strategy: 'standard' | 'aggressive' | 'minimal') => void;
+  setSourceSelectionMode: (mode: 'auto' | 'manual') => void;
+  setAutoFailover: (enabled: boolean) => void;
+  setPreferTorrents: (enabled: boolean) => void;
 
   // Actions - UI Preferences
   setTheme: (theme: Theme) => void;
@@ -222,6 +228,9 @@ const defaultPlayerPreferences: PlayerPreferences = {
   stillWatchingEnabled: true,
   diagnosticsEnabled: false,
   bufferStrategy: 'standard',
+  sourceSelectionMode: 'auto',
+  autoFailover: true,
+  preferTorrents: true,
 };
 
 const defaultUIPreferences: UIPreferences = {
@@ -323,6 +332,9 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
         setStillWatchingEnabled: stillWatchingEnabled => set({ stillWatchingEnabled }),
         setDiagnosticsEnabled: diagnosticsEnabled => set({ diagnosticsEnabled }),
         setBufferStrategy: bufferStrategy => set({ bufferStrategy }),
+        setSourceSelectionMode: sourceSelectionMode => set({ sourceSelectionMode }),
+        setAutoFailover: autoFailover => set({ autoFailover }),
+        setPreferTorrents: preferTorrents => set({ preferTorrents }),
 
         // UI Preferences Actions
         setTheme: theme => {
@@ -510,6 +522,9 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
               visualBoost: state.visualBoost,
               atmosphereIntensity: state.atmosphereIntensity,
               stillWatchingEnabled: state.stillWatchingEnabled,
+              sourceSelectionMode: state.sourceSelectionMode,
+              autoFailover: state.autoFailover,
+              preferTorrents: state.preferTorrents,
             },
             ui: {
               theme: state.theme,
@@ -616,6 +631,9 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
           stillWatchingEnabled: state.stillWatchingEnabled,
           diagnosticsEnabled: state.diagnosticsEnabled,
           bufferStrategy: state.bufferStrategy,
+          sourceSelectionMode: state.sourceSelectionMode,
+          autoFailover: state.autoFailover,
+          preferTorrents: state.preferTorrents,
 
           theme: state.theme,
           language: state.language,
@@ -743,6 +761,9 @@ export const usePreferencesActions = () =>
       setDiagnosticsEnabled: state.setDiagnosticsEnabled,
       setPipVisualBoost: state.setPipVisualBoost,
       setBufferStrategy: state.setBufferStrategy,
+      setSourceSelectionMode: state.setSourceSelectionMode,
+      setAutoFailover: state.setAutoFailover,
+      setPreferTorrents: state.setPreferTorrents,
     }),
     shallow
   );
@@ -767,6 +788,9 @@ export const usePlayerPreferences = () =>
       stillWatchingEnabled: state.stillWatchingEnabled,
       diagnosticsEnabled: state.diagnosticsEnabled,
       bufferStrategy: state.bufferStrategy,
+      sourceSelectionMode: state.sourceSelectionMode,
+      autoFailover: state.autoFailover,
+      preferTorrents: state.preferTorrents,
     }),
     shallow
   );

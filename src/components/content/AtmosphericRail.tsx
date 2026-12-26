@@ -75,7 +75,7 @@ export const AtmosphericRail = React.memo(function AtmosphericRail({
   if (!items || items.length === 0) return null;
 
   return (
-    <section className={cn('relative group/rail space-y-3 py-2', className)}>
+    <section className={cn('relative group/rail space-y-2 py-1', className)}>
       <div className="flex items-center justify-between px-4 sm:px-6 lg:px-10">
         <div className="flex items-center gap-2.5 min-w-0">
           {provider && (
@@ -131,7 +131,7 @@ export const AtmosphericRail = React.memo(function AtmosphericRail({
         <div
           ref={scrollContainerRef}
           onScroll={checkScroll}
-          className="flex gap-4 overflow-x-auto scrollbar-hide snap-x snap-mandatory px-4 sm:px-6 lg:px-10 pb-2"
+          className="flex gap-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory px-4 sm:px-6 lg:px-10 pb-2"
         >
           {items.map((item) => (
             <div key={`${item.type}-${item.id}`} className={cn('snap-start shrink-0', getCardWidth())}>

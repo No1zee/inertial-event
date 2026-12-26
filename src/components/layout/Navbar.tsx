@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Search } from 'lucide-react';
+import { Search, Settings } from 'lucide-react';
 import { useLayoutActions, useAuthStore, useActiveProfile } from '@/lib/stores';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { NotificationDropdown } from '@/components/layout/NotificationDropdown';
@@ -75,6 +75,20 @@ export function Navbar() {
         </button>
 
         <NotificationDropdown />
+
+        <Link
+          href="/settings"
+          aria-label="Settings"
+          title="Settings"
+          className={cn(
+            'w-9 h-9 rounded-full border flex items-center justify-center transition-colors shrink-0',
+            pathname === '/settings'
+              ? 'bg-white/10 border-primary/50 text-foreground'
+              : 'bg-white/5 border-white/10 text-muted-foreground hover:text-foreground hover:bg-white/10'
+          )}
+        >
+          <Settings size={16} />
+        </Link>
 
         <Link
           href="/profile"

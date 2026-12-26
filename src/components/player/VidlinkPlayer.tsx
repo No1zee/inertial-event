@@ -36,6 +36,7 @@ interface VidlinkPlayerProps {
   onSeasonChange?: (s: number) => void;
   onEpisodeChange?: (e: string) => void;
   initialSource?: string | null;
+  onActiveSourceChange?: (info: { sourceId: string; isDirect: boolean; provider?: string }) => void;
 }
 
 export function VidlinkPlayer({
@@ -53,6 +54,7 @@ export function VidlinkPlayer({
   onEpisodeChange,
   showUI = true,
   initialSource,
+  onActiveSourceChange,
 }: VidlinkPlayerProps) {
   const addToHistory = useLocalDataStore(state => state.addToWatchHistory);
   const getResumeData = useLocalDataStore(state => state.getResumeData);
@@ -72,7 +74,6 @@ export function VidlinkPlayer({
   const [isHydrated, setIsHydrated] = useState(false);
   const [initialProgress, setInitialProgress] = useState(0);
   const [showSourceSwitcher, setShowSourceSwitcher] = useState(false);
-  const [discoveredSource, setDiscoveredSource] = useState<{ url: string; type: string } | null>(null);
 
   const lastInteractionRef = useRef<number>(Date.now());
   const [showControls, setShowControls] = useState(true);
@@ -158,6 +159,10 @@ export function VidlinkPlayer({
 
   const {
     src,
+    effectiveSource,
+    isAutoResolvingDirect,
+    failoverAttempt,
+    triggerAutoFailover,
     isNativeSource,
     allSources,
     directResult,
@@ -193,8 +198,13 @@ export function VidlinkPlayer({
   }, [src]);
 
   useEffect(() => {
-    aegisShield.updateCurrentSource(activeSource.id);
-  }, [activeSource.id]);
+    aegisShield.updateCurrentSource(effectiveSource.id);
+    onActiveSourceChange?.({
+      sourceId: effectiveSource.id,
+      isDirect: isNativeSource && !hasFailedNative,
+      provider: directResult?.provider || effectiveSource.codename,
+    });
+  }, [effectiveSource.id, effectiveSource.codename, isNativeSource, hasFailedNative, directResult?.provider, onActiveSourceChange]);
 
   const handleNextEpisode = useCallback(() => {
     // Idempotency guard — prevents simultaneous countdown auto-advance + button click double-fire
@@ -311,21 +321,9 @@ export function VidlinkPlayer({
     });
   };
 
-  const handleSourceFound = useCallback((data: { url: string; type: string }) => {
-    console.log('[VidlinkPlayer] Source discovered by bridge:', data.type);
-    setDiscoveredSource(data);
+  const handleSourceFound = useCallback((_data: { url: string; type: string }) => {
+    // Background discovery popup intentionally suppressed to keep playback uninterrupted.
   }, []);
-
-  const handleSwitchToNative = useCallback(() => {
-    if (!discoveredSource) return;
-    console.log('[VidlinkPlayer] Switching to native player with discovered source');
-    handleSourceSelect({
-      url: discoveredSource.url,
-      type: discoveredSource.type,
-      provider: 'Native Fallback'
-    });
-    setDiscoveredSource(null);
-  }, [discoveredSource, handleSourceSelect]);
 
   const memoizedSubtitles = useMemo(() => 
     (directResult?.subtitles || []).map(sub => ({ 
@@ -378,8 +376,6 @@ export function VidlinkPlayer({
     );
   }
 
-  console.log('[VidlinkPlayer] Player Selection:', { isNativeSource, hasFailedNative, activeSourceUrl, src });
-
   return (
     <div className="absolute inset-0 z-[100] bg-black flex flex-col group-player overflow-hidden max-h-screen">
       {!isHydrated ? (
@@ -388,7 +384,35 @@ export function VidlinkPlayer({
         </div>
       ) : (
         <motion.div initial={{ opacity: 1, scale: 1 }} animate={{ opacity: 1, scale: 1 }} className="flex-1 w-full relative flex flex-col overflow-hidden min-h-0">
-          {(isNativeSource && !hasFailedNative && (activeSourceUrl || directResult?.sources?.[0]?.url)) ? (
+          {isAutoResolvingDirect ? (
+            <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black overflow-hidden">
+              {(content?.backdrop || content?.poster) && (
+                <img
+                  src={content.backdrop || content.poster || ''}
+                  alt=""
+                  className="absolute inset-0 w-full h-full object-cover opacity-25 blur-xl scale-105"
+                />
+              )}
+              <div className="absolute inset-0 bg-linear-to-t from-black via-black/60 to-black/70" />
+              <div className="relative z-10 flex flex-col items-center text-center px-6 max-w-lg space-y-3">
+                <span className="w-2.5 h-2.5 rounded-full bg-primary animate-pulse" />
+                {content?.title && (
+                  <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white">
+                    {content.title}
+                  </h2>
+                )}
+                {type !== 'movie' && (
+                  <p className="text-xs font-medium text-zinc-300 uppercase tracking-widest">
+                    S{season} · E{episode}
+                  </p>
+                )}
+                <div className="w-48 h-1 rounded-full bg-white/15 overflow-hidden mt-2">
+                  <div className="h-full w-1/2 rounded-full bg-primary animate-pulse" />
+                </div>
+                <p className="text-xs text-zinc-400">Starting stream...</p>
+              </div>
+            </div>
+          ) : (isNativeSource && !hasFailedNative && (activeSourceUrl || directResult?.sources?.[0]?.url)) ? (
             <div className={`w-full h-full relative z-10 flex items-center justify-center min-h-0 ${visualEnhancements}`}>
               <NativePlayer
                 src={activeSourceUrl || directResult?.sources?.[0]?.url || ''}
@@ -441,9 +465,12 @@ export function VidlinkPlayer({
                   title={content?.title}
                   subTitle={type !== 'movie' ? `S${season} · E${episode}` : undefined}
                   backdrop={content?.backdrop || content?.poster || undefined}
-                  sourceId={activeSource.id}
-                  sourceName={activeSource.codename}
+                  sourceId={effectiveSource.id}
+                  sourceName={effectiveSource.codename}
                   theme={theme}
+                  autoFailover={playerPrefs.autoFailover}
+                  failoverAttempt={failoverAttempt}
+                  onAutoFailover={triggerAutoFailover}
                   onEnded={handleEnded}
                   onProgress={handleWebviewProgress}
                   onSourceFound={handleSourceFound}
@@ -480,8 +507,7 @@ export function VidlinkPlayer({
             season={Number(season)}
             nextEpisode={nextEpisodeNumber}
             hasNext={hasNext || false}
-            discoveredSource={discoveredSource}
-            onSwitchToNative={handleSwitchToNative}
+            discoveredSource={null}
             onToggleSource={() => setShowSourceSwitcher(true)}
             isNative={isNativeSource}
           />

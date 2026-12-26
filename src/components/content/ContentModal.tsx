@@ -15,8 +15,6 @@ import { useLocalDataStore, useLibraryActions } from '@/lib/stores/localDataStor
 import { useUIStore } from '@/lib/stores/uiStore';
 import { shallow } from 'zustand/shallow';
 import { useHydrated } from '@/lib/hooks/useHydrated';
-import { AtmosphericPreview } from './AtmosphericPreview';
-import { PretextHeadline } from '../Common/PretextHeadline';
 
 import { usePlayerPreferences } from '@/lib/stores/preferencesStore';
 
@@ -52,13 +50,14 @@ function EpisodeProgressBar({ percent }: { percent: number }) {
 }
 
 export default function ContentModal() {
-  const { isOpen, content, providerId, closeModal, openCastModal } = useUIStore(
+  const { isOpen, content, providerId, closeModal, openCastModal, openContentModal } = useUIStore(
     state => ({
       isOpen: state.contentModal.isOpen,
       content: state.contentModal.content,
       providerId: state.contentModal.providerId,
       closeModal: state.closeContentModal,
       openCastModal: state.openCastModal,
+      openContentModal: state.openContentModal,
     }),
     shallow
   );
@@ -70,7 +69,6 @@ export default function ContentModal() {
   const [isLoadingEpisodes, setIsLoadingEpisodes] = useState(false);
   const [recommendations, setRecommendations] = useState<Content[]>([]);
   const [activeTab, setActiveTab] = useState<'overview' | 'documentation' | 'episodes'>('overview');
-  const [showPreview, setShowPreview] = useState(false);
 
   const isHydrated = useHydrated();
   const states = useLocalDataStore(state => state.contentState);
@@ -113,20 +111,9 @@ export default function ContentModal() {
 
         contentApi.getRecommendations(content.id, apiType as 'movie' | 'tv').then(setRecommendations);
       } else {
-        // Handle mock data if needed, otherwise just use current content
         setDetailedContent(content);
         setRecommendations([]);
       }
-
-      // Trigger trailer preview after a 1.5s delay
-      const previewTimer = setTimeout(() => {
-        setShowPreview(true);
-      }, 1500);
-
-      return () => {
-        clearTimeout(previewTimer);
-        setShowPreview(false);
-      };
     }
   }, [isHydrated, isOpen, content, states]);
 
@@ -248,7 +235,7 @@ export default function ContentModal() {
               </button>
 
               {/* Hero Image Section */}
-              <div className="relative aspect-21/9 w-full group">
+              <div className="relative aspect-21/9 w-full">
                 <OptimizedImage
                   src={content.backdrop || content.poster || content.backdrop_path || content.poster_path}
                   alt={content.title}
@@ -256,76 +243,22 @@ export default function ContentModal() {
                   className="object-cover brightness-[0.85]"
                   priority
                 />
-                <AtmosphericPreview 
-                  id={content.id} 
-                  type={(content.type || (content.seasonsList && content.seasonsList.length > 0 ? 'tv' : 'movie')) as 'movie' | 'tv' | 'anime'} 
-                  show={showPreview} 
-                />
-                
-                {/* Trailer Hover Scrim */}
-                <div 
-                  className={cn(
-                    "absolute inset-0 z-40 bg-black/20 opacity-0 group-hover:opacity-100 transition-all duration-500 flex items-center justify-center",
-                    isNavigating ? "cursor-wait opacity-100" : "cursor-pointer"
-                  )}
-                  onClick={handlePlay}
-                >
-                  <motion.div 
-                    initial={{ scale: 0.8, opacity: 0 }}
-                    whileHover={!isNavigating ? { scale: 1.1, backgroundColor: 'rgba(255, 255, 255, 0.3)' } : {}}
-                    whileTap={!isNavigating ? { scale: 0.95 } : {}}
-                    animate={{ scale: 1, opacity: 1 }}
-                    className="w-24 h-24 rounded-full bg-white/20 border border-white/30 flex items-center justify-center text-white shadow-2xl transition-colors duration-300 backdrop-blur-sm"
-                  >
-                    {isNavigating ? (
-                      <Loader2 size={40} className="animate-spin text-white/80" />
-                    ) : (
-                      <Play size={40} fill="currentColor" className="ml-2" />
-                    )}
-                  </motion.div>
-                </div>
 
                 <div className="absolute inset-0 bg-linear-to-t from-[#0a0a0a] via-[#0a0a0a]/20 to-transparent pointer-events-none" />
 
-                <div className="absolute bottom-0 left-0 p-8 sm:p-14 w-full z-30">
-                  <div className="flex items-end gap-6 mb-6">
-                    {!isNavigating && (
-                      <motion.div
-                        initial={{ opacity: 0, x: -20, scale: 0.8 }}
-                        whileInView={showPreview ? { opacity: 1, x: 0, scale: 1 } : { opacity: 0 }}
-                        className={cn(
-                          "w-20 h-20 rounded-2xl bg-white text-black flex items-center justify-center shadow-cinematic transition-all duration-500",
-                          "hover:bg-amber-500 hover:scale-110 cursor-pointer"
-                        )}
-                        onClick={handlePlay}
-                      >
-                        <Play size={32} fill="currentColor" className="ml-1" />
-                      </motion.div>
-                    )}
+                <div className="absolute bottom-0 left-0 p-6 sm:p-10 w-full z-30 space-y-5">
+                  <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
+                    {content.title}
+                  </h2>
 
-                    <PretextHeadline 
-                      text={content.title}
-                      fontSize={64}
-                      fontWeight={900}
-                      maxWidth={800}
-                      shadow={{
-                        color: 'rgba(0,0,0,0.6)',
-                        blur: 40,
-                        offsetX: 0,
-                        offsetY: 15
-                      }}
-                      className="italic font-display uppercase leading-none"
-                    />
-                  </div>
-
-                  <div className="flex items-center gap-6">
+                  <div className="flex flex-wrap items-center gap-3">
                     <Button
                       size="lg"
                       onClick={handlePlay}
                       state={isNavigating ? 'loading' : 'default'}
-                      className="bg-white text-black hover:bg-zinc-200 font-bold px-10 h-14 text-xl rounded-xl shadow-2xl transition-all"
+                      className="bg-white text-black hover:bg-zinc-200 font-bold px-8 h-12 text-base rounded-xl shadow-2xl transition-all"
                     >
-                      {!isNavigating && <Play size={24} fill="currentColor" className="mr-3" />}
+                      {!isNavigating && <Play size={20} fill="currentColor" className="mr-2" />}
                       {resumeData
                         ? resumeData.completed
                           ? `Watch S${resumeData.season ?? 1} E${(resumeData.episode ?? 1) + 1}`
@@ -338,8 +271,6 @@ export default function ContentModal() {
                     {resumeData && !resumeData.completed && (
                       <button
                         onClick={() => {
-                          // Force play from beginning by passing a specific param or clearing history for this item
-                          // For now, we'll just navigate to the watch page without progress
                           if (content.type === 'movie') {
                             router.push(`/watch?id=${content.id}&type=movie&progress=0`);
                           } else {
@@ -347,7 +278,7 @@ export default function ContentModal() {
                           }
                           closeModal();
                         }}
-                        className="h-14 px-8 flex items-center justify-center rounded-xl border border-white/20 text-white/70 hover:text-white hover:bg-white/10 transition-all bg-black/20 backdrop-blur-xl font-bold uppercase tracking-widest text-sm"
+                        className="h-12 px-6 flex items-center justify-center rounded-xl border border-white/20 text-white/80 hover:text-white hover:bg-white/10 transition-all bg-black/30 backdrop-blur-md font-semibold text-sm"
                       >
                         Restart
                       </button>
@@ -355,9 +286,10 @@ export default function ContentModal() {
 
                     <button
                       onClick={toggleWatchlist}
-                      className="w-14 h-14 flex items-center justify-center rounded-full border border-white/20 text-white hover:bg-white/10 transition-all bg-black/40 backdrop-blur-xl"
+                      aria-label={inLibrary ? 'Remove from My List' : 'Add to My List'}
+                      className="w-12 h-12 flex items-center justify-center rounded-full border border-white/20 text-white hover:bg-white/10 transition-all bg-black/40 backdrop-blur-md"
                     >
-                      {inLibrary ? <Check size={28} /> : <Plus size={28} />}
+                      {inLibrary ? <Check size={22} /> : <Plus size={22} />}
                     </button>
                   </div>
                 </div>
@@ -415,9 +347,9 @@ export default function ContentModal() {
                   <div className="grid grid-cols-1 lg:grid-cols-4 gap-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
                     <div className="lg:col-span-3 space-y-10">
                       <div className="flex flex-wrap items-center gap-4 text-zinc-400 font-medium">
-                        <div className="flex items-center gap-2 px-3 py-1 bg-yellow-500/10 border border-yellow-500/20 rounded text-yellow-500 font-black text-xs tracking-widest uppercase">
-                          <Star size={14} fill="currentColor" className="mr-0.5" />
-                          <span>NovaStream Score // {content.rating?.toFixed(1) || '0.0'}</span>
+                        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-yellow-500/10 border border-yellow-500/20 rounded-md text-yellow-400 font-bold text-xs tabular-nums">
+                          <Star size={13} fill="currentColor" />
+                          <span>{content.rating?.toFixed(1) || '0.0'}</span>
                         </div>
                         
                         {(detailedContent?.ratings?.imdb || content.ratings?.imdb) && (
@@ -489,7 +421,7 @@ export default function ContentModal() {
                             {recommendations.map(item => (
                               <div
                                 key={item.id}
-                                onClick={() => setDetailedContent(null)} // Trigger re-render with new content
+                                onClick={() => openContentModal(item, providerId)}
                                 className="w-40 shrink-0 group/rec cursor-pointer"
                               >
                                 <div className="aspect-2/3 relative rounded-lg overflow-hidden ring-1 ring-white/5 group-hover/rec:ring-primary/40 transition-all">

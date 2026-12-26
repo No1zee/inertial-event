@@ -102,8 +102,8 @@ const ContentCard = memo(function ContentCard({
     openContentModal(item, providerId);
   };
 
-  const handlePlay = (e: React.MouseEvent) => {
-    e.stopPropagation();
+  const handlePlay = (e?: React.MouseEvent) => {
+    e?.stopPropagation();
     if (isNavigating) return;
     setIsNavigating(true);
 
@@ -136,6 +136,14 @@ const ContentCard = memo(function ContentCard({
     }
   };
 
+  const handleCardClick = (e: React.MouseEvent) => {
+    if (playTrailerOnClick && item.trailer) {
+      openTrailerModal(item.trailer, item.title);
+      return;
+    }
+    handlePlay(e);
+  };
+
   const handleMouseEnter = () => {
     if (prefetchTimeout.current) clearTimeout(prefetchTimeout.current);
     prefetchTimeout.current = setTimeout(() => {
@@ -160,16 +168,20 @@ const ContentCard = memo(function ContentCard({
     <div
       tabIndex={0}
       data-testid="content-card"
-      aria-label={`${item.title} (${typeLabel})`}
+      aria-label={`Play ${item.title} (${typeLabel})`}
       role="button"
-      onClick={handleOpenDetails}
+      onClick={handleCardClick}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onKeyDown={(e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
           e.stopPropagation();
-          handleOpenDetails();
+          if (playTrailerOnClick && item.trailer) {
+            openTrailerModal(item.trailer, item.title);
+          } else {
+            handlePlay();
+          }
         }
       }}
       className={cn(
@@ -222,7 +234,7 @@ const ContentCard = memo(function ContentCard({
         </button>
       </div>
 
-      {/* Bottom metadata + 1-click Play button */}
+      {/* Bottom metadata + 1-click Play & More Info */}
       <div
         data-testid="content-overlay"
         className="absolute inset-x-3 bottom-3 z-20 flex items-end justify-between gap-2"
@@ -251,7 +263,7 @@ const ContentCard = memo(function ContentCard({
             }}
             aria-label={`Details for ${item.title}`}
             title="More Info"
-            className="hidden sm:flex w-8 h-8 rounded-full bg-black/65 hover:bg-white/20 border border-white/15 text-white items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
+            className="flex w-8 h-8 rounded-full bg-black/70 hover:bg-white/25 border border-white/15 text-white items-center justify-center transition-colors"
           >
             <Info size={14} />
           </button>

@@ -3,16 +3,14 @@
 import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useInView } from 'react-intersection-observer';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Play, Sparkles, History, X } from 'lucide-react';
+import { Play, Sparkles, History } from 'lucide-react';
 import { CinemaMarquee } from '@/components/content/CinemaMarquee';
 import { AtmosphericAsyncRail } from '@/components/content/AtmosphericAsyncRail';
 import { StudioRail } from '@/components/home/StudioRail';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { contentApi } from '@/lib/api/content';
 import { useActiveProfile, useContinueWatching } from '@/lib/stores/localDataStore';
-import { usePreferencesActions, useUIPreferences } from '@/lib/stores/preferencesStore';
 import { useUIStore } from '@/lib/stores/uiStore';
 import { useHydrated } from '@/lib/hooks/useHydrated';
 import { Content } from '@/lib/types/content';
@@ -179,8 +177,6 @@ export default function DashboardPage() {
   const activeProfile = useActiveProfile();
   const continueWatching = useContinueWatching();
   const openContentModal = useUIStore((state) => state.openContentModal);
-  const { hasCompletedOnboarding } = useUIPreferences();
-  const { setHasCompletedOnboarding } = usePreferencesActions();
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('all');
   const [visibleCount, setVisibleCount] = useState(5);
@@ -249,7 +245,7 @@ export default function DashboardPage() {
       <CinemaMarquee items={trending} />
 
       {/* 2. Quick Filter Pills & Surprise Me */}
-      <section className="px-4 sm:px-6 lg:px-10 mt-6 mb-6">
+      <section className="px-4 sm:px-6 lg:px-10 mt-4 mb-4">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div
             className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-1"
@@ -288,38 +284,11 @@ export default function DashboardPage() {
             <span>Surprise Me</span>
           </button>
         </div>
-
-        {!hasCompletedOnboarding && (
-          <div className="mt-4 flex items-center justify-between gap-4 px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <Sparkles size={15} className="text-primary shrink-0" />
-              <p className="text-sm text-zinc-200 truncate">
-                Personalize your feed in 10 seconds with your favorite genres and mood.
-              </p>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              <Link
-                href="/onboarding"
-                className="px-3.5 py-1.5 rounded-full bg-primary text-black text-xs font-bold hover:opacity-90 transition-opacity whitespace-nowrap"
-              >
-                Personalize
-              </Link>
-              <button
-                type="button"
-                onClick={() => setHasCompletedOnboarding(true)}
-                aria-label="Dismiss personalization prompt"
-                className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
-              >
-                <X size={15} />
-              </button>
-            </div>
-          </div>
-        )}
       </section>
 
       {/* 3. Compact Continue Watching Strip */}
       {activeFilter === 'all' && continueWatching.length > 0 && (
-        <section className="px-4 sm:px-6 lg:px-10 mb-8">
+        <section className="px-4 sm:px-6 lg:px-10 mb-5">
           <div className="flex items-center gap-2 mb-3">
             <History size={16} className="text-primary" />
             <h2 className="text-lg font-bold tracking-tight text-white">Continue Watching</h2>
@@ -373,7 +342,7 @@ export default function DashboardPage() {
       )}
 
       {/* 4. Curated Discovery Rails */}
-      <div className="space-y-10 pb-8">
+      <div className="space-y-5 pb-8">
         {firstBatch.map((config) => (
           <AtmosphericAsyncRail key={config.id} config={config} />
         ))}

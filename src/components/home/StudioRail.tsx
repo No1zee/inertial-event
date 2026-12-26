@@ -8,7 +8,7 @@ export function StudioRail() {
   const router = useRouter();
 
   return (
-    <section className="px-4 sm:px-6 lg:px-10 space-y-3 py-2">
+    <section className="px-4 sm:px-6 lg:px-10 space-y-2 py-1">
       <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white">
         Browse by Studio
       </h2>
