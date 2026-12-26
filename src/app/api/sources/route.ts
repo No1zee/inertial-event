@@ -48,7 +48,7 @@ export async function GET(request: NextRequest) {
       headers: {
         'Accept': 'application/json',
       },
-      signal: AbortSignal.timeout(15000),
+      signal: AbortSignal.timeout(4000),
       next: { revalidate: 3600 } // Cache for 1 hour
     });
 

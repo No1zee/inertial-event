@@ -292,7 +292,7 @@ class StreamingOptimizer {
 
     this.state.currentPreloading.add(key);
 
-    const fetchWithRetry = async (attempt: number = 1): Promise<PreloadedSource | null> => {
+    const fetchSources = async (): Promise<PreloadedSource | null> => {
       try {
         const params = new URLSearchParams({
           id: idStr,
@@ -304,7 +304,7 @@ class StreamingOptimizer {
         });
 
         const controller = new AbortController();
-        const timeout = setTimeout(() => controller.abort(), 15000); // 15s timeout
+        const timeout = setTimeout(() => controller.abort(), 3500);
 
         const response = await fetch(`${API_BASE_URL}/sources?${params.toString()}`, {
           signal: controller.signal,
@@ -312,61 +312,48 @@ class StreamingOptimizer {
 
         clearTimeout(timeout);
 
-        if (response.ok) {
-          const data = await response.json();
+        if (!response.ok) {
+          return null;
+        }
 
-          if (data?.sources?.length > 0) {
-            // Filter sources based on codec support
-            const supportedSources = data.sources.filter((s: any) => {
-              if (!s.codec) return true; // Assume supported if not specified
-              const codec = s.codec.toLowerCase();
-              if (codec.includes('hevc') || codec.includes('h265')) return this.state.codecSupport.hevc;
-              if (codec.includes('av1')) return this.state.codecSupport.av1;
-              if (codec.includes('vp9')) return this.state.codecSupport.vp9;
-              return true;
-            });
+        const data = await response.json();
 
-            if (supportedSources.length === 0 && data.sources.length > 0) {
-              console.warn('[StreamingOptimizer] All returned sources use unsupported codecs. Falling back to primary.');
-            }
+        if (data?.sources?.length > 0) {
+          const supportedSources = data.sources.filter((s: any) => {
+            if (!s.codec) return true;
+            const codec = s.codec.toLowerCase();
+            if (codec.includes('hevc') || codec.includes('h265')) return this.state.codecSupport.hevc;
+            if (codec.includes('av1')) return this.state.codecSupport.av1;
+            if (codec.includes('vp9')) return this.state.codecSupport.vp9;
+            return true;
+          });
 
-            const bestSources = supportedSources.length > 0 ? supportedSources : data.sources;
+          const bestSources = supportedSources.length > 0 ? supportedSources : data.sources;
 
-            const preloadResult: PreloadedSource = {
-              sources: bestSources,
-              subtitles: data.subtitles || [],
-              quality: data.sources[0]?.quality || 'auto',
-              provider: data.sources[0]?.provider || 'unknown',
-              loadedAt: Date.now(),
-            };
+          const preloadResult: PreloadedSource = {
+            sources: bestSources,
+            subtitles: data.subtitles || [],
+            quality: data.sources[0]?.quality || 'auto',
+            provider: data.sources[0]?.provider || 'unknown',
+            loadedAt: Date.now(),
+          };
 
-            this.state.preloadedSources[key] = preloadResult;
+          this.state.preloadedSources[key] = preloadResult;
 
-            // CRITICAL: Warm the best source immediately after discovery
-            if (bestSources[0]?.url) {
-              this.warmStream(bestSources[0].url);
-            }
-
-            return preloadResult;
+          if (bestSources[0]?.url) {
+            this.warmStream(bestSources[0].url);
           }
-        }
 
-        // If we got an empty response or error, retry once
-        if (attempt < 2) {
-          await new Promise(r => setTimeout(r, 2000));
-          return fetchWithRetry(attempt + 1);
+          return preloadResult;
         }
-      } catch (error) {
-        if (attempt < 2) {
-          await new Promise(r => setTimeout(r, 2000));
-          return fetchWithRetry(attempt + 1);
-        }
+      } catch {
+        return null;
       }
       return null;
     };
 
     try {
-      return await fetchWithRetry();
+      return await fetchSources();
     } finally {
       this.state.currentPreloading.delete(key);
     }

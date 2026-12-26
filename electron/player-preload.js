@@ -168,15 +168,24 @@ ipcRenderer.on('AG_PAUSE', () => {
     if (window.AG_VIDEO) window.AG_VIDEO.pause();
 });
 
-// 6. Aggressive Ad Sanitization
+// 6. Aggressive Ad Sanitization & Unified NovaStream Player Skin
 const adCss = `
-    .ad, .ads, .popup, .overlay, [class*="ad-"], [id*="ad-"], 
-    iframe[src*="ads"], iframe[src*="pop"], 
-    div[style*="z-index: 999999"], div[style*="z-index: 2147483647"] { 
-        display: none !important; 
-        pointer-events: none !important; 
+    :root {
+        --plyr-color-main: #eb1447 !important;
+        --video-accent: #eb1447 !important;
+        --primary-color: #eb1447 !important;
+    }
+    html, body {
+        background: #000 !important;
+    }
+    .ad, .ads, .popup, .overlay, [class*="ad-"], [id*="ad-"],
+    .brand-logo, .player-title, [class*="watermark"], [class*="server-badge"],
+    iframe[src*="ads"], iframe[src*="pop"],
+    div[style*="z-index: 999999"], div[style*="z-index: 2147483647"] {
+        display: none !important;
+        pointer-events: none !important;
         visibility: hidden !important;
-        opacity: 0 !important; 
+        opacity: 0 !important;
         height: 0 !important;
         width: 0 !important;
     }

@@ -19,11 +19,10 @@ export interface IResolveResult {
 
 export class VidsrcResolver {
     private static MIRRORS = [
-        'https://vidsrc.pm',
-        'https://vidsrc.me',
-        'https://vidsrc.net',
-        'https://vidsrc.in',
-        'https://vidsrc.to'
+        'https://vidsrc.to',
+        'https://vidsrc.sh',
+        'https://vidsrc.su',
+        'https://vidfast.pro'
     ];
 
     /**
@@ -39,23 +38,19 @@ export class VidsrcResolver {
             // Parallel attempt across top mirrors
             const mirrorPromises = this.MIRRORS.map(async (mirror) => {
                 try {
-                    // 1. Generate Mirror-Specific URLs
                     let embedUrl = '';
-                    if (mirror.includes('vidsrc.me') || mirror.includes('vidsrc.to') || mirror.includes('vidsrc.cc')) {
-                        // Path-based: /embed/movie/ID or /v2/embed/movie/ID
-                        const prefix = mirror.includes('vidsrc.cc') ? '/v2/embed' : '/embed';
+                    if (mirror.includes('vidfast.pro')) {
                         embedUrl = type === 'movie'
-                            ? `${mirror}${prefix}/movie/${id}`
-                            : `${mirror}${prefix}/tv/${id}/${season}/${episode}`;
+                            ? `${mirror}/movie/${id}`
+                            : `${mirror}/tv/${id}/${season}/${episode}`;
                     } else {
-                        // Query-based: /embed/movie?tmdb=ID
                         embedUrl = type === 'movie'
-                            ? `${mirror}/embed/movie?tmdb=${id}`
-                            : `${mirror}/embed/tv?tmdb=${id}&season=${season}&episode=${episode}`;
+                            ? `${mirror}/embed/movie/${id}`
+                            : `${mirror}/embed/tv/${id}/${season}/${episode}`;
                     }
-                    
+
                     console.log(`[VidsrcResolver] Scraping Mirror: ${embedUrl}`);
-                    
+
                     const response = await axios.get(embedUrl, {
                         headers: {
                             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
@@ -63,7 +58,7 @@ export class VidsrcResolver {
                             'Accept-Language': 'en-US,en;q=0.9',
                             'Referer': mirror
                         },
-                        timeout: 8000
+                        timeout: 4000
                     });
 
                     const html = response.data as string;

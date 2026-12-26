@@ -129,64 +129,55 @@ class VidlinkService {
                 }
             }
 
-            // 2. Additional HQ Provider: Multi-Source
-            if (imdbId) {
-                sources.push({
-                    url: `https://multiembed.mov/directstream.php?video_id=${imdbId}${!isMovie ? `&s=${season}&e=${episode}` : ''}`,
-                    quality: "1080p",
-                    type: "embed" as const,
-                    provider: "NovaCore"
-                });
-            }
+            // 2. Additional HQ Provider: VidFast
+            sources.push({
+                url: isMovie
+                    ? `https://vidfast.pro/movie/${numericId}?autoPlay=true`
+                    : `https://vidfast.pro/tv/${numericId}/${season}/${episode}?autoPlay=true`,
+                quality: "1080p",
+                type: "embed" as const,
+                provider: "VidFast (HD)"
+            });
 
-            // 3. Fallback: VidSrc (Robust)
+            // 3. Fallback: Verified VidSrc mirrors
+            const targetId = imdbId || numericId;
             if (isMovie) {
                 sources.push({
-                    url: `https://vidsrc.to/embed/movie/${imdbId || numericId}`,
+                    url: `https://vidsrc.to/embed/movie/${targetId}`,
                     quality: "1080p",
                     type: "embed" as const,
-                    provider: "VidSrc (Stable)"
+                    provider: "VidSrc (Fast)"
                 });
                 sources.push({
-                    url: `https://vidsrc.xyz/embed/movie/${imdbId || numericId}`,
+                    url: `https://vidsrc.sh/embed/movie/${targetId}`,
                     quality: "1080p",
                     type: "embed" as const,
-                    provider: "VidSrc XYZ"
+                    provider: "VidSrc SH"
                 });
                 sources.push({
-                    url: `https://vidsrc.icu/embed/movie/${imdbId || cleanId}`,
+                    url: `https://vidsrc.su/embed/movie/${targetId}`,
                     quality: "720p",
                     type: "embed" as const,
-                    provider: "VidSrc ICU"
+                    provider: "VidSrc SU"
                 });
             } else {
                 sources.push({
-                    url: `https://vidsrc.to/embed/tv/${imdbId || numericId}/${season}/${episode}`,
+                    url: `https://vidsrc.to/embed/tv/${targetId}/${season}/${episode}`,
                     quality: "1080p",
                     type: "embed" as const,
-                    provider: "VidSrc (Stable)"
+                    provider: "VidSrc (Fast)"
                 });
                 sources.push({
-                    url: `https://vidsrc.xyz/embed/tv/${imdbId || numericId}/${season}/${episode}`,
+                    url: `https://vidsrc.sh/embed/tv/${targetId}/${season}/${episode}`,
                     quality: "1080p",
                     type: "embed" as const,
-                    provider: "VidSrc XYZ"
+                    provider: "VidSrc SH"
                 });
                 sources.push({
-                    url: `https://vidsrc.icu/embed/tv/${imdbId || cleanId}/${season}/${episode}`,
+                    url: `https://vidsrc.su/embed/tv/${targetId}/${season}/${episode}`,
                     quality: "720p",
                     type: "embed" as const,
-                    provider: "VidSrc ICU"
-                });
-            }
-
-            // 4. Ultra Fallback: Pro
-            if (imdbId) {
-                 sources.push({
-                    url: `https://vidsrc.pro/embed/${isMovie ? 'movie' : 'tv'}/${imdbId}${!isMovie ? `/${season}/${episode}` : ''}`,
-                    quality: "1080p",
-                    type: "embed" as const,
-                    provider: "VidSrc Pro"
+                    provider: "VidSrc SU"
                 });
             }
 

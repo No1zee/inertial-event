@@ -3,13 +3,13 @@ import { ISourceResult, ISubtitleResult, IResolveResult } from './VidsrcResolver
 
 export class EmbedSuResolver {
     private static MIRRORS = [
-        'https://embed.su',
-        'https://vidsrc.stream',
-        'https://autoembed.cc'
+        'https://vidsrc.to',
+        'https://vidsrc.sh',
+        'https://vidsrc.su'
     ];
 
     /**
-     * Resolves direct HLS links from Embed.su.
+     * Resolves direct HLS links from verified embed mirrors.
      */
     static async resolve(tmdbId: string, type: 'movie' | 'tv', season?: number, episode?: number): Promise<IResolveResult> {
         const sources: ISourceResult[] = [];
@@ -31,7 +31,7 @@ export class EmbedSuResolver {
                             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36',
                             'Referer': mirror
                         },
-                        timeout: 8000
+                        timeout: 4000
                     });
 
                     const html = response.data as string;

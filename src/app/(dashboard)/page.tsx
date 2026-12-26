@@ -1,28 +1,50 @@
 'use client';
 
-import dynamic from 'next/dynamic';
-import { useState, useEffect, Suspense, useMemo } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useInView } from 'react-intersection-observer';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Play, Sparkles, History, X } from 'lucide-react';
 import { CinemaMarquee } from '@/components/content/CinemaMarquee';
 import { AtmosphericAsyncRail } from '@/components/content/AtmosphericAsyncRail';
-import { ProximityBento } from '@/components/content/ProximityBento';
-import { SmartCollections } from '@/components/home/SmartCollections';
-import { CriticsChoice } from '@/components/home/CriticsChoice';
 import { StudioRail } from '@/components/home/StudioRail';
-import { HomeDashboard } from '@/components/home/HomeDashboard';
-import { UpcomingPreviews } from '@/components/home/UpcomingPreviews';
-import { PersonalLibrary } from '@/components/home/PersonalLibrary';
+import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { contentApi } from '@/lib/api/content';
-import { useActiveProfile } from '@/lib/stores/localDataStore';
+import { useActiveProfile, useContinueWatching } from '@/lib/stores/localDataStore';
+import { usePreferencesActions, useUIPreferences } from '@/lib/stores/preferencesStore';
+import { useUIStore } from '@/lib/stores/uiStore';
 import { useHydrated } from '@/lib/hooks/useHydrated';
 import { Content } from '@/lib/types/content';
-import { getOptimizedImageUrl } from '@/lib/utils/image';
+import { cn } from '@/lib/utils';
 
-const BrandBlock = dynamic(() => import('@/components/brand/BrandBlock').then(mod => mod.BrandBlock), {
-  ssr: false,
-  loading: () => <div className="h-[600px] animate-pulse bg-[hsl(var(--surface-deep))] mx-10 lg:mx-24 rounded-[4rem]" />
-});
+type FilterId =
+  | 'all'
+  | 'movies'
+  | 'series'
+  | 'action'
+  | 'scifi'
+  | 'thrillers'
+  | 'comedy'
+  | 'anime'
+  | 'hidden_gems';
+
+interface FilterOption {
+  id: FilterId;
+  label: string;
+}
+
+const FILTER_OPTIONS: FilterOption[] = [
+  { id: 'all', label: 'All' },
+  { id: 'movies', label: 'Movies' },
+  { id: 'series', label: 'Series' },
+  { id: 'action', label: 'Action' },
+  { id: 'scifi', label: 'Sci-Fi' },
+  { id: 'thrillers', label: 'Thrillers' },
+  { id: 'comedy', label: 'Comedy' },
+  { id: 'anime', label: 'Anime' },
+  { id: 'hidden_gems', label: 'Hidden Gems' },
+];
 
 interface RailConfig {
   id: string;
@@ -31,266 +53,169 @@ interface RailConfig {
   aspectRatio: 'poster' | '16:9' | '21:9' | 'landscape' | 'ultrawide';
   providerId?: string;
   playTrailerOnClick?: boolean;
+  categories: FilterId[];
 }
 
-// Rails Configuration (Standardized)
 const RAIL_CONFIGS: RailConfig[] = [
-  { id: 'popular_tv', title: 'Global Series', fetcher: () => contentApi.getPopularTV(Math.floor(Math.random() * 100) + 1), aspectRatio: '16:9' as const },
   {
-    id: 's_class_bangers',
-    title: "Director's Cut",
-    fetcher: () => contentApi.getBangers('movie', Math.floor(Math.random() * 20) + 1),
-    aspectRatio: 'poster' as const,
+    id: 'trending_now',
+    title: 'Trending Now',
+    fetcher: () => contentApi.getTrending(1),
+    aspectRatio: '16:9',
+    categories: ['all'],
   },
   {
-    id: 'african_cinema',
-    title: 'African Cinema',
-    fetcher: () => contentApi.getAfricanMovies(),
-    aspectRatio: 'poster' as const,
-    providerId: 'acu',
+    id: 'fresh_movies',
+    title: 'New & Buzzing Movies',
+    fetcher: () => contentApi.getFresh('movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies'],
   },
   {
-    id: 'netflix_originals',
-    title: 'Netflix Originals',
-    fetcher: () => contentApi.discover({ with_networks: '213', page: Math.floor(Math.random() * 150) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'netflix',
+    id: 'popular_series',
+    title: 'Binge-Worthy Series',
+    fetcher: () => contentApi.getPopularTV(1),
+    aspectRatio: '16:9',
+    categories: ['all', 'series'],
   },
   {
-    id: 'hbo_prestige',
-    title: 'HBO Prestige',
-    fetcher: () => contentApi.discover({ with_networks: '49', page: Math.floor(Math.random() * 50) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'hbo',
+    id: 'top_movies',
+    title: 'Top-Rated Masterpieces',
+    fetcher: () => contentApi.getBangers('movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies'],
   },
   {
-    id: 'adult_swim',
-    title: 'Adult Swim Collection',
-    fetcher: () => contentApi.getAdultSwimOriginals('animated'),
-    aspectRatio: '16:9' as const,
-    providerId: 'adult-swim',
+    id: 'action_hits',
+    title: 'High-Octane Action',
+    fetcher: () => contentApi.getByGenre(28, 'movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'action'],
   },
   {
-    id: 'marvel_universe',
-    title: 'Marvel Studios',
-    fetcher: () => contentApi.discover({ with_keywords: '180547', page: Math.floor(Math.random() * 3) + 1 }, 'movie'),
-    aspectRatio: '16:9' as const,
+    id: 'scifi_hits',
+    title: 'Mind-Bending Sci-Fi',
+    fetcher: () => contentApi.getByGenre(878, 'movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'scifi'],
   },
   {
-    id: 'disney_plus',
-    title: 'Disney+ Magic',
-    fetcher: () => contentApi.discover({ with_networks: '2739', page: Math.floor(Math.random() * 100) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'disney-plus',
+    id: 'thriller_hits',
+    title: 'Edge-of-Your-Seat Thrillers',
+    fetcher: () => contentApi.getByGenre(53, 'movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'thrillers'],
   },
   {
-    id: 'hulu_picks',
-    title: 'Hulu Originals',
-    fetcher: () => contentApi.discover({ with_networks: '453', page: Math.floor(Math.random() * 100) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'hulu',
+    id: 'acclaimed_series',
+    title: 'Critically Acclaimed Series',
+    fetcher: () => contentApi.getBangers('tv', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'series'],
   },
   {
-    id: 'a24_gallery',
-    title: 'A24 Gallery',
-    fetcher: () => contentApi.discover({ with_companies: '41077', page: Math.floor(Math.random() * 20) + 1 }, 'movie'),
-    aspectRatio: 'poster' as const,
+    id: 'hidden_gems',
+    title: 'Hidden Gems',
+    fetcher: () => contentApi.getUnderrated('movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'hidden_gems'],
+  },
+  {
+    id: 'coming_soon',
+    title: 'Coming Soon — Trailers',
+    fetcher: () => contentApi.getUpcoming(1),
+    aspectRatio: '16:9',
+    playTrailerOnClick: true,
+    categories: ['all', 'movies'],
+  },
+  {
+    id: 'anime_spotlight',
+    title: 'Anime Spotlight',
+    fetcher: () => contentApi.getAnime(1),
+    aspectRatio: 'poster',
+    categories: ['all', 'anime', 'series'],
   },
   {
     id: 'korean_dramas',
     title: 'Korean Dramas',
     fetcher: () => contentApi.getKoreanDramas(),
-    aspectRatio: 'poster' as const,
+    aspectRatio: 'poster',
+    categories: ['all', 'series'],
   },
   {
-    id: 'day_one_movies',
-    title: 'Premiere Releases',
-    fetcher: () => contentApi.getDayOneDrops('movie', Math.floor(Math.random() * 15) + 1),
-    aspectRatio: 'poster' as const,
+    id: 'comedy_hits',
+    title: 'Feel-Good Comedies',
+    fetcher: () => contentApi.getByGenre(35, 'movie', 1),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'comedy'],
   },
   {
-    id: 'upcoming',
-    title: 'Coming Soon',
-    fetcher: () => contentApi.getUpcoming(Math.floor(Math.random() * 5) + 1),
-    aspectRatio: '16:9' as const,
-    playTrailerOnClick: true,
+    id: 'african_cinema',
+    title: 'African Cinema',
+    fetcher: () => contentApi.getAfricanMovies(),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies'],
   },
   {
-    id: 'action',
-    title: 'High-Octane Action',
-    fetcher: () => contentApi.getByGenre(28, 'movie', Math.floor(Math.random() * 250) + 1),
-    aspectRatio: '21:9' as const,
+    id: 'hbo_prestige',
+    title: 'HBO & Prestige TV',
+    fetcher: () => contentApi.discover({ with_networks: '49', page: 1 }, 'tv'),
+    aspectRatio: 'poster',
+    providerId: 'hbo',
+    categories: ['all', 'series'],
   },
   {
-    id: 'hidden_gems',
-    title: 'Hidden Gems',
-    fetcher: () => contentApi.getUnderrated('movie', Math.floor(Math.random() * 100) + 1),
-    aspectRatio: 'poster' as const,
-  },
-  {
-    id: 'amazon_prime',
-    title: 'Prime Video Picks',
-    fetcher: () => contentApi.discover({ with_networks: '1024', page: Math.floor(Math.random() * 100) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'prime-video',
-  },
-  {
-    id: 'scifi',
-    title: 'Sci-Fi Picks',
-    fetcher: () => contentApi.getByGenre(878, 'movie', Math.floor(Math.random() * 250) + 1),
-    aspectRatio: '16:9' as const,
-  },
-  {
-    id: 'paramount_plus',
-    title: 'Paramount+ Originals',
-    fetcher: () => contentApi.discover({ with_networks: '4330', page: Math.floor(Math.random() * 50) + 1 }, 'tv'),
-    aspectRatio: 'poster' as const,
-    providerId: 'paramount-plus',
-  },
-  {
-    id: 'anime',
-    title: 'Anime Spotlight',
-    fetcher: () => contentApi.getAdultSwimAnime(),
-    aspectRatio: 'poster' as const,
-  },
-  {
-    id: 'thrillers',
-    title: 'Thrilling Suspense',
-    fetcher: () => contentApi.getByGenre(53, 'movie', Math.floor(Math.random() * 250) + 1),
-    aspectRatio: '21:9' as const,
-  },
-  {
-    id: 'documentary',
-    title: 'Truth in Vision',
-    fetcher: () => contentApi.getByGenre(99, 'movie', Math.floor(Math.random() * 100) + 1),
-    aspectRatio: 'poster' as const,
-  },
-  {
-    id: 'comedy',
-    title: 'Infinite Laughs',
-    fetcher: () => contentApi.getByGenre(35, 'movie', Math.floor(Math.random() * 250) + 1),
-    aspectRatio: 'poster' as const,
-  },
-  {
-    id: 'horror',
-    title: 'Late Night Thrills',
-    fetcher: () => contentApi.getByGenre(27, 'movie', Math.floor(Math.random() * 150) + 1),
-    aspectRatio: 'poster' as const,
+    id: 'a24_gallery',
+    title: 'A24 & Indie Favorites',
+    fetcher: () => contentApi.discover({ with_companies: '41077', page: 1 }, 'movie'),
+    aspectRatio: 'poster',
+    categories: ['all', 'movies', 'hidden_gems'],
   },
 ];
 
-
-
 export default function DashboardPage() {
   const hydrated = useHydrated();
+  const router = useRouter();
   const activeProfile = useActiveProfile();
-  const [visibleCount, setVisibleCount] = useState(4);
-  
-  // 0. Institutional Serendipity Salt (Stable for session, but random)
-  const serendipitySalt = useMemo(() => Math.random(), []);
+  const continueWatching = useContinueWatching();
+  const openContentModal = useUIStore((state) => state.openContentModal);
+  const { hasCompletedOnboarding } = useUIPreferences();
+  const { setHasCompletedOnboarding } = usePreferencesActions();
 
-  const sortedRails = useMemo(() => {
-    // 1. Base Randomization (Shuffled by salt)
-    const shuffledBase = [...RAIL_CONFIGS].sort((a, b) => {
-      const hashA = (a.id.length * serendipitySalt) % 1;
-      const hashB = (b.id.length * serendipitySalt) % 1;
-      return hashA - hashB;
-    });
+  const [activeFilter, setActiveFilter] = useState<FilterId>('all');
+  const [visibleCount, setVisibleCount] = useState(5);
 
-    if (!hydrated || !activeProfile?.preferences) return shuffledBase;
-    
-    const { genreWeights, vibes } = activeProfile.preferences;
-    const weights = genreWeights || {};
-    const activeVibes = vibes || [];
-    
-    // Mapping between onboarding IDs and rail IDs
-    const ID_MAPPING: Record<string, string> = {
-      'sci-fi': 'scifi',
-      'action': 'action',
-      'horror': 'horror',
-      'comedy': 'comedy',
-      'drama': 'popular_tv', 
-      'documentary': 'documentary',
-      'anime': 'anime',
-      'k-drama': 'korean_dramas',
-      'fantasy': 'scifi', 
-      'thriller': 'thrillers',
-      'mystery': 'thrillers',
-    };
+  const filteredRails = useMemo(
+    () => RAIL_CONFIGS.filter((rail) => rail.categories.includes(activeFilter)),
+    [activeFilter]
+  );
 
-    // Vibe to Rail boosts
-    const VIBE_BOOSTS: Record<string, string[]> = {
-      'high-energy': ['action', 'scifi', 'day_one_movies', 'marvel_universe', 'thrillers'],
-      'chilled': ['comedy', 'family', 'anime', 'amazon_prime', 'disney_plus'],
-      'dark-gritty': ['horror', 'action', 'korean_dramas', 'hbo_prestige', 'thrillers'],
-      'epic': ['scifi', 'african_cinema', 'netflix_originals', 'marvel_universe', 'hbo_prestige'],
-      'thought-provoking': ['documentary', 'popular_tv', 'hulu_picks', 'a24_gallery', 'hbo_prestige'],
-      'lighthearted': ['comedy', 'anime', 'family', 'disney_plus', 'amazon_prime'],
-    };
-
-    return shuffledBase.sort((a, b) => {
-      let scoreA = (a.id.length * serendipitySalt) % 2; // Small base randomness
-      let scoreB = (b.id.length * serendipitySalt) % 2;
-
-      // 1. Genre Weights (Direct or Mapped)
-      Object.entries(ID_MAPPING).forEach(([genreId, railId]) => {
-        if (a.id === railId) scoreA += (weights[genreId] || 0) * 10;
-        if (b.id === railId) scoreB += (weights[genreId] || 0) * 10;
-      });
-
-      // 2. Vibe Boosts
-      activeVibes.forEach(vibeId => {
-        if (VIBE_BOOSTS[vibeId]?.includes(a.id)) scoreA += 5;
-        if (VIBE_BOOSTS[vibeId]?.includes(b.id)) scoreB += 5;
-      });
-
-      // 3. Fallback to default weights
-      scoreA += weights[a.id] || 0;
-      scoreB += weights[b.id] || 0;
-      
-      return scoreB - scoreA;
-    });
-  }, [hydrated, activeProfile?.preferences, serendipitySalt]);
+  // Reset visible count whenever filter changes
+  useEffect(() => {
+    setVisibleCount(5);
+  }, [activeFilter]);
 
   const { ref: sentinelRef, inView: isSentinelInView } = useInView({
-    rootMargin: '600px 0px',
+    rootMargin: '500px 0px',
     threshold: 0.1,
   });
 
   useEffect(() => {
-    if (process.env.NODE_ENV === 'development') {
-      console.log('[Serendipity] Active Rails:', { 
-        visibleCount, 
-        total: sortedRails.length,
-        salt: serendipitySalt
-      });
-    }
-  }, [isSentinelInView, visibleCount, sortedRails.length, serendipitySalt]);
-
-  // Only increment if we're in view AND not already at the end
-  useEffect(() => {
-    let timer: NodeJS.Timeout;
-    
-    if (isSentinelInView && visibleCount < sortedRails.length) {
-      // Small delay to prevent rapid-fire state updates
-      timer = setTimeout(() => {
-        setVisibleCount(prev => {
-          const next = Math.min(prev + 2, sortedRails.length);
-          return next;
-        });
-      }, 200);
-    }
-    
-    return () => {
-      if (timer) clearTimeout(timer);
-    };
-  }, [isSentinelInView, visibleCount, sortedRails.length]);
+    if (!isSentinelInView || visibleCount >= filteredRails.length) return;
+    const timer = setTimeout(() => {
+      setVisibleCount((prev) => Math.min(prev + 3, filteredRails.length));
+    }, 150);
+    return () => clearTimeout(timer);
+  }, [isSentinelInView, visibleCount, filteredRails.length]);
 
   const { data: trending } = useQuery<Content[]>({
     queryKey: ['trending', activeProfile?.preferences],
     queryFn: async () => {
       const baseTrending = await contentApi.getTrending(1);
-      if (activeProfile?.preferences?.genres?.length || activeProfile?.preferences?.vibes?.length) {
+      if (
+        activeProfile?.preferences?.genres?.length ||
+        activeProfile?.preferences?.vibes?.length
+      ) {
         return contentApi.getPersonalizedMix(baseTrending, activeProfile.preferences);
       }
       return baseTrending;
@@ -300,122 +225,172 @@ export default function DashboardPage() {
     refetchOnWindowFocus: false,
   });
 
+  const handleSurpriseMe = () => {
+    if (!trending || trending.length === 0) return;
+    const highRated = trending.filter((item) => (item.rating || 0) >= 6.8);
+    const pool = highRated.length > 0 ? highRated : trending;
+    const pick = pool[Math.floor(Math.random() * pool.length)];
+    if (pick) {
+      openContentModal(pick);
+    }
+  };
+
   if (!hydrated) {
     return <div className="min-h-screen bg-transparent" />;
   }
 
+  const displayedRails = filteredRails.slice(0, visibleCount);
+  const firstBatch = displayedRails.slice(0, 3);
+  const remainingBatch = displayedRails.slice(3);
+
   return (
     <div className="min-h-screen bg-transparent">
-      {/* 1. Cinematic Hero Section */}
+      {/* 1. Compact Discovery Hero */}
       <CinemaMarquee items={trending} />
 
-      <div className="relative z-10 -mt-44 pb-32">
-        {/* 1. Home Dashboard (Greeting + Pipeline + Pulse) */}
-        <HomeDashboard salt={serendipitySalt} />
-
-        {/* 2. Studio / Brand Shortcuts */}
-        <StudioRail />
-
-        {/* 2.5 Critics Choice (S-Class Serendipity) */}
-        <CriticsChoice />
-
-        {/* 3. Primary Content Rails - Moved up for better accessibility */}
-        <div className="space-y-12 mb-16">
-          {sortedRails.slice(0, 4).map(config => (
-            <div key={config.id} className="relative">
-              <AtmosphericAsyncRail config={config} salt={serendipitySalt} />
-            </div>
-          ))}
-        </div>
-
-        {/* Interstitial: Proximity Bento */}
-        <div className="py-8">
-          <ProximityBento />
-        </div>
-
-        {/* Institutional Journey: Gateway -> Experience */}
-        <div className="space-y-12 py-4">
-          <section className="space-y-12">
-            <Suspense fallback={<div className="h-[600px] animate-pulse bg-zinc-900 mx-10 lg:mx-24 rounded-[4rem]" />}>
-              <BrandBlock
-                text="The Library"
-                subtext="Explore thousands of cinematic masterpieces from around the world. Access high-quality streaming restored for the modern experience."
-                variant="library"
-                onClick={() => document.getElementById('the-collection')?.scrollIntoView({ behavior: 'smooth' })}
-                bgImage={getOptimizedImageUrl(
-                  'https://images.unsplash.com/photo-1507924538820-ede94a04019d',
-                  'landscape'
-                ) || undefined}
-              />
-            </Suspense>
-            <SmartCollections />
-          </section>
-
-          {/* More Content Rails */}
-          <div className="space-y-12 py-4">
-            {sortedRails.slice(4, 8).map(config => (
-              <div key={config.id} className="relative">
-                <AtmosphericAsyncRail config={config} salt={serendipitySalt} />
-              </div>
-            ))}
+      {/* 2. Quick Filter Pills & Surprise Me */}
+      <section className="px-4 sm:px-6 lg:px-10 mt-6 mb-6">
+        <div className="flex items-center justify-between gap-4 flex-wrap">
+          <div
+            className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-1"
+            role="tablist"
+            aria-label="Filter movies and series"
+          >
+            {FILTER_OPTIONS.map((option) => {
+              const isSelected = activeFilter === option.id;
+              return (
+                <button
+                  key={option.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  onClick={() => setActiveFilter(option.id)}
+                  className={cn(
+                    'px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors border',
+                    isSelected
+                      ? 'bg-primary text-black border-primary font-semibold'
+                      : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10 hover:text-white'
+                  )}
+                >
+                  {option.label}
+                </button>
+              );
+            })}
           </div>
 
-          <section className="space-y-12">
-            <Suspense fallback={<div className="h-[600px] animate-pulse bg-zinc-900 mx-10 lg:mx-24 rounded-[4rem]" />}>
-              <BrandBlock
-                text="My List"
-                subtext="Keep track of everything you want to watch. Your personalized collection of movies and shows, synced across all your devices."
-                variant="personal"
-                onClick={() => document.getElementById('personal-library')?.scrollIntoView({ behavior: 'smooth' })}
-                bgImage={getOptimizedImageUrl(
-                  'https://images.unsplash.com/photo-1517649763962-0c623066013b',
-                  'landscape'
-                ) || undefined}
-              />
-            </Suspense>
-            <PersonalLibrary />
-          </section>
+          <button
+            type="button"
+            onClick={handleSurpriseMe}
+            disabled={!trending || trending.length === 0}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 border border-white/15 text-sm font-semibold text-white transition-colors shrink-0"
+          >
+            <Sparkles size={15} className="text-primary" />
+            <span>Surprise Me</span>
+          </button>
         </div>
 
-        {/* Remaining Dynamic Content Rails */}
-        <div className="space-y-12">
-          {sortedRails.slice(8, visibleCount).map(config => (
-            <div key={config.id} className="relative">
-              <AtmosphericAsyncRail config={config} salt={serendipitySalt} />
+        {!hasCompletedOnboarding && (
+          <div className="mt-4 flex items-center justify-between gap-4 px-4 py-2.5 rounded-2xl bg-white/5 border border-white/10">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Sparkles size={15} className="text-primary shrink-0" />
+              <p className="text-sm text-zinc-200 truncate">
+                Personalize your feed in 10 seconds with your favorite genres and mood.
+              </p>
             </div>
-          ))}
-        </div>
-
-          <section className="space-y-12">
-            <Suspense fallback={<div className="h-[600px] animate-pulse bg-zinc-900 mx-10 lg:mx-24 rounded-[4rem]" />}>
-              <BrandBlock
-                text="Upcoming"
-                subtext="Get an exclusive look at upcoming releases and directorial previews. Stay ahead with the latest additions to our platform."
-                variant="previews"
-                onClick={() => document.getElementById('upcoming-pulse')?.scrollIntoView({ behavior: 'smooth' })}
-                bgImage={getOptimizedImageUrl(
-                  'https://images.unsplash.com/photo-1574267432553-4b4628081c31',
-                  'landscape'
-                ) || undefined}
-              />
-            </Suspense>
-            <div id="upcoming-pulse">
-              <UpcomingPreviews />
-            </div>
-          </section>
-        </div>
-
-        {/* Infinite Scroll Sentinel */}
-        {visibleCount < sortedRails.length && (
-          <div ref={sentinelRef} className="h-40 w-full flex items-center justify-center">
-            <div className="flex flex-col items-center gap-4">
-              <div className="w-8 h-8 border-2 border-primary/20 border-t-primary rounded-full animate-spin" />
-              <span className="text-[10px] font-bold uppercase tracking-[0.3em] text-[hsl(var(--foreground)/.4)]">
-                Loading more...
-              </span>
+            <div className="flex items-center gap-2 shrink-0">
+              <Link
+                href="/onboarding"
+                className="px-3.5 py-1.5 rounded-full bg-primary text-black text-xs font-bold hover:opacity-90 transition-opacity whitespace-nowrap"
+              >
+                Personalize
+              </Link>
+              <button
+                type="button"
+                onClick={() => setHasCompletedOnboarding(true)}
+                aria-label="Dismiss personalization prompt"
+                className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+              >
+                <X size={15} />
+              </button>
             </div>
           </div>
         )}
+      </section>
+
+      {/* 3. Compact Continue Watching Strip */}
+      {activeFilter === 'all' && continueWatching.length > 0 && (
+        <section className="px-4 sm:px-6 lg:px-10 mb-8">
+          <div className="flex items-center gap-2 mb-3">
+            <History size={16} className="text-primary" />
+            <h2 className="text-lg font-bold tracking-tight text-white">Continue Watching</h2>
+          </div>
+          <div className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
+            {continueWatching.slice(0, 10).map((item) => {
+              const progressPct = Math.max(0, Math.min(100, item.progress || 0));
+              const watchUrl = `/watch?id=${item.contentId}&type=${item.type}${item.season ? `&season=${item.season}` : ''}${item.episode ? `&episode=${item.episode}` : ''}`;
+
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => router.push(watchUrl)}
+                  className="group relative w-[240px] sm:w-[270px] shrink-0 text-left rounded-2xl overflow-hidden bg-zinc-900 border border-white/10 hover:border-primary/50 transition-colors"
+                >
+                  <div className="relative aspect-video w-full overflow-hidden">
+                    <OptimizedImage
+                      src={item.backdrop || item.poster || item.backdrop_path || item.poster_path || ''}
+                      alt={item.title}
+                      fill
+                      className="object-cover group-hover:scale-105 transition-transform duration-300"
+                      sizes="270px"
+                    />
+                    <div className="absolute inset-0 bg-linear-to-t from-black/85 via-black/20 to-transparent" />
+                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                      <span className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-lg">
+                        <Play size={18} className="fill-black ml-0.5" />
+                      </span>
+                    </div>
+                    <div className="absolute bottom-2 left-3 right-3">
+                      <p className="text-sm font-semibold text-white truncate">{item.title}</p>
+                      {(item.season || item.episode) && (
+                        <p className="text-xs text-zinc-300">
+                          S{item.season ?? 1} · E{item.episode ?? 1}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="h-1 w-full bg-white/10">
+                    <div
+                      className="h-full bg-primary transition-all"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* 4. Curated Discovery Rails */}
+      <div className="space-y-10 pb-8">
+        {firstBatch.map((config) => (
+          <AtmosphericAsyncRail key={config.id} config={config} />
+        ))}
+
+        {activeFilter === 'all' && <StudioRail />}
+
+        {remainingBatch.map((config) => (
+          <AtmosphericAsyncRail key={config.id} config={config} />
+        ))}
+      </div>
+
+      {/* 5. Progressive Load Sentinel */}
+      {visibleCount < filteredRails.length && (
+        <div ref={sentinelRef} className="h-24 w-full flex items-center justify-center">
+          <div className="w-6 h-6 border-2 border-primary/20 border-t-primary rounded-full animate-spin" />
+        </div>
+      )}
     </div>
   );
 }

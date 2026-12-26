@@ -20,16 +20,11 @@ export default function DashboardLayout({ children, modal }: { children: React.R
       <CinematicReveal>
         <BaseDashboardLayout>
           <Navbar />
-          <main className="flex-1 w-full pb-20">
+          <main className="flex-1 w-full pb-20 md:pb-12">
             <Suspense
               fallback={
-                <div className="min-h-screen flex items-center justify-center bg-transparent backdrop-blur-xl">
-                  <div className="flex flex-col items-center gap-6">
-                    <div className="w-16 h-16 border-4 border-primary/20 border-t-primary rounded-full animate-spin" />
-                    <div className="text-[hsl(var(--foreground)/.4)] font-bold tracking-[0.3em] text-xs uppercase animate-pulse">
-                      Initializing NovaStream
-                    </div>
-                  </div>
+                <div className="min-h-[60vh] flex items-center justify-center">
+                  <div className="w-10 h-10 border-2 border-primary/20 border-t-primary rounded-full animate-spin" />
                 </div>
               }
             >

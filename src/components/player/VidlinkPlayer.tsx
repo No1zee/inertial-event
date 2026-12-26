@@ -6,6 +6,7 @@ import { usePlayerStore, usePlayerActions } from '@/lib/stores/playerStore';
 import { motion } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
 import { useUserPreferencesStore, useActiveSource, usePlayerPreferences } from '@/lib/stores/preferencesStore';
+import { useThemeStore } from '@/lib/stores/themeStore';
 import NativePlayer from './NativePlayer';
 import YouTubePlayer from './YouTubePlayer';
 import { useStillWatching } from './hooks/useStillWatching';
@@ -66,6 +67,7 @@ export function VidlinkPlayer({
 
   const playerState = usePlayerStore();
   const playerActions = usePlayerActions();
+  const theme = useThemeStore((state) => state.theme);
 
   const [isHydrated, setIsHydrated] = useState(false);
   const [initialProgress, setInitialProgress] = useState(0);
@@ -129,6 +131,31 @@ export function VidlinkPlayer({
     return { nextSeasonNumber: s, nextEpisodeNumber: e + 1 };
   }, [type, season, episode, content]);
 
+  const [resumeTimeForSource, setResumeTimeForSource] = useState(0);
+  const [dynamicResumeTime, setDynamicResumeTime] = useState(0);
+  const lastIdentityRef = useRef<string>('');
+  const lastSourceIdRef = useRef<string>(activeSource.id);
+
+  useEffect(() => {
+    const identityKey = `${tmdbId}-${type}-${season}-${episode}`;
+    if (identityKey !== lastIdentityRef.current) {
+      lastIdentityRef.current = identityKey;
+      lastSourceIdRef.current = activeSource.id;
+      const resume = getResumeData(tmdbId);
+      const time = resume && !resume.completed ? resume.currentTime : 0;
+      setResumeTimeForSource(time);
+      setInitialProgress(time);
+      setDynamicResumeTime(time);
+    } else if (activeSource.id !== lastSourceIdRef.current) {
+      lastSourceIdRef.current = activeSource.id;
+      const currentTime = usePlayerStore.getState().currentTime;
+      if (currentTime > 5) {
+        setResumeTimeForSource(currentTime);
+        setDynamicResumeTime(currentTime);
+      }
+    }
+  }, [tmdbId, season, episode, type, activeSource.id, getResumeData]);
+
   const {
     src,
     isNativeSource,
@@ -151,17 +178,9 @@ export function VidlinkPlayer({
     nextSeasonNumber,
     nextEpisodeNumber,
     hasNext,
-    initialSource
+    initialSource,
+    startAt: resumeTimeForSource,
   });
-
-  const [dynamicResumeTime, setDynamicResumeTime] = useState(0);
-
-  useEffect(() => {
-    const resume = getResumeData(tmdbId);
-    const time = (resume && !resume.completed) ? resume.currentTime : 0;
-    setDynamicResumeTime(time);
-    setInitialProgress(time);
-  }, [tmdbId, season, episode, type, getResumeData]);
 
   // Update dynamicResumeTime when source changes to ensure the next source starts where we left off
   useEffect(() => {
@@ -409,16 +428,7 @@ export function VidlinkPlayer({
             </div>
           ) : (
             <div className={`w-full h-full relative z-10 ${!(typeof window !== 'undefined' && window.electron) ? visualEnhancements : ''}`}>
-              {/* Only show loading state when we are searching or have no src at all */}
-              {(isSearchingSources || (!src && isFetchingMalId)) ? (
-                <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/40 backdrop-blur-md z-20 transition-all duration-1000">
-                  <div className="relative">
-                    <Loader2 className="w-12 h-12 text-primary animate-spin mb-8 opacity-40" />
-                    <div className="absolute inset-0 blur-xl bg-primary/20 animate-pulse rounded-full" />
-                  </div>
-                  <PretextHeadline text="ARCHIVE SYNCHRONIZATION" className="text-[10px] font-black tracking-[0.6em] text-white/40 uppercase" />
-                </div>
-              ) : src ? (
+              {src ? (
                 <WebViewBridge
                   key={`${tmdbId}-${season}-${episode}`}
                   src={src}
@@ -428,17 +438,19 @@ export function VidlinkPlayer({
                   initialProgress={dynamicResumeTime}
                   visualBoost={playerPrefs.visualBoost}
                   pipBoost={playerPrefs.pipVisualBoost}
+                  title={content?.title}
+                  subTitle={type !== 'movie' ? `S${season} · E${episode}` : undefined}
+                  backdrop={content?.backdrop || content?.poster || undefined}
+                  sourceId={activeSource.id}
+                  sourceName={activeSource.codename}
+                  theme={theme}
                   onEnded={handleEnded}
                   onProgress={handleWebviewProgress}
                   onSourceFound={handleSourceFound}
                 />
               ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center bg-black z-20">
-                  <div className="relative">
-                    <Loader2 className="w-12 h-12 text-primary animate-spin mb-8 opacity-40" />
-                    <div className="absolute inset-0 blur-xl bg-primary/20 animate-pulse rounded-full" />
-                  </div>
-                  <PretextHeadline text="ARCHIVE SYNCHRONIZATION" className="text-[10px] font-black tracking-[0.6em] text-white/40 uppercase" />
+                  <Loader2 className="w-10 h-10 text-primary animate-spin" />
                 </div>
               )}
             </div>
@@ -474,7 +486,7 @@ export function VidlinkPlayer({
             isNative={isNativeSource}
           />
 
-          {!isNativeSource && (
+          {!isNativeSource && typeof window !== 'undefined' && Boolean(window.electron) && (
             <PlayerControls
               show={showControls}
               title={content?.title || 'Unknown Title'}

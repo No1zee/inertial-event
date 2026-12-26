@@ -1,59 +1,94 @@
 'use client';
 
-import { useLayoutActions, useAuthStore, useActiveProfile } from '@/lib/stores';
-import { Search } from 'lucide-react';
 import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import { Search } from 'lucide-react';
+import { useLayoutActions, useAuthStore, useActiveProfile } from '@/lib/stores';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { NotificationDropdown } from '@/components/layout/NotificationDropdown';
-import { MagneticButton } from '@/components/Common/MagneticButton';
+import { Logo } from '@/components/ui/Logo';
+import { cn } from '@/lib/utils';
+
+const NAV_LINKS = [
+  { label: 'Home', href: '/' },
+  { label: 'Movies', href: '/browse/movies' },
+  { label: 'Series', href: '/browse/tv-shows' },
+  { label: 'Anime', href: '/browse/anime' },
+  { label: 'Live TV', href: '/channels' },
+  { label: 'My List', href: '/watchlist' },
+];
 
 export function Navbar() {
+  const pathname = usePathname();
   const { setSearchOpen } = useLayoutActions();
   const { user } = useAuthStore();
   const activeProfile = useActiveProfile();
 
   const displayName = activeProfile?.name || user?.username || 'Guest';
-  const avatarUrl = activeProfile?.avatar || user?.avatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${displayName}`;
+  const avatarUrl =
+    activeProfile?.avatar ||
+    user?.avatar ||
+    `https://api.dicebear.com/7.x/avataaars/svg?seed=${encodeURIComponent(displayName)}`;
 
   return (
-    <header className="sticky top-0 z-30 w-full h-20 bg-transparent px-8 flex items-center justify-between pointer-events-none">
-      <div className="flex items-center gap-4 pointer-events-auto">{/* Mobile Logo or View Title could go here */}</div>
+    <header className="sticky top-0 z-40 w-full h-16 bg-background/85 backdrop-blur-md border-b border-white/5 px-4 sm:px-6 lg:px-10 flex items-center justify-between gap-4">
+      <div className="flex items-center gap-6 min-w-0">
+        <Link href="/" className="shrink-0 flex items-center" aria-label="NovaStream Home">
+          <Logo size="sm" showText animated={false} />
+        </Link>
 
-      <div className="flex items-center gap-2 pointer-events-auto">
-        {/* Subtle Search Trigger with Magnetic Effect */}
-        <MagneticButton distance={0.3}>
-          <button
-            onClick={() => setSearchOpen(true)}
-            className="p-3 text-[hsl(var(--foreground)/.4)] hover:text-[hsl(var(--foreground))] hover:bg-foreground/5 rounded-full transition-all"
-            aria-label="Search"
-            data-testid="search-button"
-          >
-            <Search size={22} className="stroke-[1.5px]" />
-          </button>
-        </MagneticButton>
+        <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1">
+          {NAV_LINKS.map((link) => {
+            const isActive =
+              link.href === '/' ? pathname === '/' : pathname?.startsWith(link.href);
+
+            return (
+              <Link
+                key={link.href}
+                href={link.href}
+                className={cn(
+                  'px-3 py-1.5 rounded-full text-sm font-medium transition-colors whitespace-nowrap',
+                  isActive
+                    ? 'bg-white/10 text-foreground'
+                    : 'text-muted-foreground hover:text-foreground hover:bg-white/5'
+                )}
+              >
+                {link.label}
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+
+      <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+        <button
+          type="button"
+          onClick={() => setSearchOpen(true)}
+          className="flex items-center gap-2.5 h-9 px-3 sm:px-4 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-muted-foreground hover:text-foreground transition-colors"
+          aria-label="Search movies and series"
+          data-testid="search-button"
+        >
+          <Search size={16} className="shrink-0" />
+          <span className="hidden sm:inline text-sm whitespace-nowrap">
+            Search movies, series...
+          </span>
+        </button>
 
         <NotificationDropdown />
 
-        <Link href="/profile" className="flex items-center gap-3 pl-4 group">
-          <div className="flex flex-col items-end">
-            <span className="text-[10px] font-bold text-[hsl(var(--foreground)/.4)] uppercase tracking-[0.2em] leading-none mb-1">
-              Active Profile
-            </span>
-            <span className="text-xs font-semibold text-[hsl(var(--foreground)/.6)] group-hover:text-[hsl(var(--foreground))] transition-colors">
-              {displayName}
-            </span>
-          </div>
-          <MagneticButton distance={0.1}>
-            <div className="w-10 h-10 rounded-2xl bg-surface-deep border border-border/10 overflow-hidden group-hover:border-primary/50 transition-all p-0.5 relative">
-              <OptimizedImage
-                src={avatarUrl}
-                alt="Profile"
-                fill
-                className="object-cover rounded-[calc(1rem-0.125rem)]"
-                sizes="40px"
-              />
-            </div>
-          </MagneticButton>
+        <Link
+          href="/profile"
+          className="w-9 h-9 rounded-full bg-surface-deep border border-white/10 overflow-hidden hover:border-primary/60 transition-colors relative shrink-0"
+          aria-label={`Profile: ${displayName}`}
+          title={displayName}
+        >
+          <OptimizedImage
+            src={avatarUrl}
+            alt={displayName}
+            fill
+            className="object-cover"
+            sizes="36px"
+          />
         </Link>
       </div>
     </header>

@@ -1,8 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { initializeTheme, usePreferencesStore, useUIStore } from '@/lib/stores';
-import { useLocalDataStore } from '@/lib/stores/localDataStore';
+import { initializeTheme, useUIStore } from '@/lib/stores';
 import { getOptimizedImageUrl } from '@/lib/utils/image';
 
 type DebugLogKind = 'meta' | 'ok' | 'err' | 'rej';
@@ -35,24 +34,8 @@ export default function BrowserInit() {
     });
   }, []);
 
-  const { activeProfileId, profiles, deleteProfile } = useLocalDataStore();
-  const { setHasCompletedOnboarding } = usePreferencesStore();
-
   useEffect(() => {
     initializeTheme();
-
-    // Guest Mode Reset Logic (Resets after every visit)
-    const activeProfile = profiles.find((p) => p.id === activeProfileId);
-
-    if (activeProfile?.isGuest) {
-      console.log('🧹 [AG] Guest Session detected in BrowserInit. checking route...');
-      // Only reset if we are NOT on the onboarding page (prevents loop during onboarding)
-      if (window.location.pathname !== '/onboarding') {
-        console.log('🧹 [AG] Resetting guest session for new visit...');
-        deleteProfile(activeProfileId!);
-        setHasCompletedOnboarding(false);
-      }
-    }
 
     const handleServiceWorkerLoad = () => {
       navigator.serviceWorker
@@ -202,7 +185,7 @@ export default function BrowserInit() {
         window.electron?.ipcRenderer?.off?.('OPEN_EXTERNAL_LINK', handleOpenExternal);
       }
     };
-  }, [activeProfileId, appendDebugLog, deleteProfile, profiles, setHasCompletedOnboarding]);
+  }, [appendDebugLog]);
 
   // Safe "process" check
   const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';

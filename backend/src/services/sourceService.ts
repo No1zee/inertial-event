@@ -74,7 +74,24 @@ class SourceService {
                 })) }
             ].filter(p => !disabledProviders.includes(p.name));
 
-            const results = await Promise.allSettled(providers.map(p => p.fn()));
+            const withTimeout = <T>(promise: Promise<T>, ms: number, name: string): Promise<T> =>
+                new Promise<T>((resolve, reject) => {
+                    const timer = setTimeout(() => reject(new Error(`${name} timed out after ${ms}ms`)), ms);
+                    promise.then(
+                        (value) => {
+                            clearTimeout(timer);
+                            resolve(value);
+                        },
+                        (err) => {
+                            clearTimeout(timer);
+                            reject(err);
+                        }
+                    );
+                });
+
+            const results = await Promise.allSettled(
+                providers.map(p => withTimeout(p.fn(), 4500, p.name))
+            );
 
             const aggregated: IProviderResponse = {
                 sources: [],
