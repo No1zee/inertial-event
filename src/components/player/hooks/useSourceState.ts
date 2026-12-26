@@ -4,7 +4,14 @@ import { useUserPreferencesStore, useActiveSource, usePlayerPreferences } from '
 import { usePlayerActions, usePlayerStore } from '@/lib/stores/playerStore';
 import { streamingOptimizer } from '@/services/streamingOptimizer';
 import { SOURCES, buildEmbedUrl, type StreamingSource } from '@/lib/config/sources';
-import { readDebridConfig, type TorrentItem } from '@/hooks/useTorrentSources';
+import {
+  readDebridConfig,
+  fetchServerDebridCapability,
+  getCachedServerDebrid,
+  getDebridProviderMeta,
+  type ActiveDebridProvider,
+  type TorrentItem,
+} from '@/hooks/useTorrentSources';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import { Content } from '@/lib/types/content';
 
@@ -48,11 +55,11 @@ function isHevcOrDvOnly(torrent: TorrentItem): boolean {
   return hasDv || (hasHevc && !hasH264);
 }
 
-export function pickBestAutoTorrent(
+export function rankAutoTorrents(
   torrents: TorrentItem[],
   preferredQuality: string
-): TorrentItem | null {
-  if (!torrents || torrents.length === 0) return null;
+): TorrentItem[] {
+  if (!torrents || torrents.length === 0) return [];
 
   const seeded = torrents.filter((t) => (t.seeders || 0) > 0);
   const pool = seeded.length > 0 ? seeded : torrents;
@@ -77,7 +84,7 @@ export function pickBestAutoTorrent(
     }
   }
 
-  const ranked = [...pool].sort((a, b) => {
+  return [...pool].sort((a, b) => {
     const qDiff = rankQuality(a.quality) - rankQuality(b.quality);
     if (qDiff !== 0) return qDiff;
 
@@ -89,8 +96,13 @@ export function pickBestAutoTorrent(
 
     return (b.seeders || 0) - (a.seeders || 0);
   });
+}
 
-  return ranked[0] || null;
+export function pickBestAutoTorrent(
+  torrents: TorrentItem[],
+  preferredQuality: string
+): TorrentItem | null {
+  return rankAutoTorrents(torrents, preferredQuality)[0] || null;
 }
 
 function isNativeSourceItem(source: SourceItem): boolean {
@@ -99,6 +111,16 @@ function isNativeSourceItem(source: SourceItem): boolean {
     source.url.startsWith('magnet:')
   );
 }
+
+function makeTimeoutSignal(baseSignal: AbortSignal, ms: number): AbortSignal {
+  const timeout = AbortSignal.timeout(ms);
+  return typeof AbortSignal.any === 'function'
+    ? AbortSignal.any([baseSignal, timeout])
+    : timeout;
+}
+
+const MAX_AUTO_TORRENT_CANDIDATES = 3;
+const MAX_NATIVE_FAILOVER_RETRIES = 2;
 
 export function useSourceState({
   tmdbId,
@@ -125,12 +147,26 @@ export function useSourceState({
   const [sessionSourceId, setSessionSourceId] = useState<string>(preferredStartSourceId);
   const [failoverAttempt, setFailoverAttempt] = useState<number>(0);
   const failoverAttemptRef = useRef<number>(0);
+  const nativeFailoverCountRef = useRef<number>(0);
+  const preferTorrentsRef = useRef<boolean>(playerPrefs.preferTorrents);
+  preferTorrentsRef.current = playerPrefs.preferTorrents;
+
+  const shouldHoldForTorrentFirst = () => {
+    if (typeof window === 'undefined' || initialSource) return false;
+    if (!preferTorrentsRef.current) return false;
+    if (window.electron) return true;
+    const debrid = readDebridConfig();
+    if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
+    return Boolean(getCachedServerDebrid());
+  };
 
   const [isAutoResolvingDirect, setIsAutoResolvingDirect] = useState<boolean>(() => {
     if (typeof window === 'undefined' || initialSource) return false;
     if (!playerPrefs.preferTorrents) return false;
+    if (window.electron) return true;
     const debrid = readDebridConfig();
-    return !window.electron && debrid.provider !== 'none' && Boolean(debrid.token);
+    if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
+    return Boolean(getCachedServerDebrid());
   });
 
   const [animeEndpoint, setAnimeEndpoint] = useState<string | null>(null);
@@ -156,6 +192,7 @@ export function useSourceState({
   useEffect(() => {
     setSessionSourceId(preferredStartSourceId);
     failoverAttemptRef.current = 0;
+    nativeFailoverCountRef.current = 0;
     setFailoverAttempt(0);
     setSelectedEmbedUrl(null);
     setActiveSourceUrl(initialSource || '');
@@ -170,6 +207,8 @@ export function useSourceState({
     setBackendSources([]);
     setHasFailedNative(false);
     setAnimeEndpoint(null);
+    setIsAutoResolvingDirect(shouldHoldForTorrentFirst());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tmdbId, season, episode, type, initialSource, preferredStartSourceId]);
 
   // Keep session source synced when mode or saved manual server changes from Settings
@@ -278,100 +317,240 @@ export function useSourceState({
     return url.includes('youtube.com') || url.includes('youtu.be');
   }, [src]);
 
-  // Automatic zero-click Debrid resolution (Web only, when Debrid is connected in Settings)
+  // Keep media store synchronized with active identity/source
   useEffect(() => {
+    const state = usePlayerStore.getState();
+    const isSameMedia =
+      state.currentMedia?.id === tmdbId &&
+      state.currentMedia?.season === Number(season) &&
+      state.currentMedia?.episode === Number(episode);
+
+    if (!isSameMedia) {
+      resetPlayer();
+      if (content) {
+        loadMedia({
+          id: tmdbId,
+          type,
+          title: content.title || 'Untitled',
+          poster: content.poster || '',
+          season: Number(season),
+          episode: Number(episode),
+          source: src,
+        });
+      }
+    } else if (src && state.currentMedia?.source !== src) {
+      usePlayerStore.getState().updateMediaSource(src);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tmdbId, season, episode, type, src, loadMedia, resetPlayer]);
+
+  // Unified strict Torrent-First orchestration (Electron P2P + Web Debrid)
+  useEffect(() => {
+    if (initialSource || !playerPrefs.preferTorrents) {
+      setIsAutoResolvingDirect(false);
+      return;
+    }
+
     const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
-    if (isElectron || initialSource || !playerPrefs.preferTorrents) {
-      setIsAutoResolvingDirect(false);
-      return;
-    }
-
-    const debrid = readDebridConfig();
-    if (debrid.provider === 'none' || !debrid.token) {
-      setIsAutoResolvingDirect(false);
-      return;
-    }
-
     const cleanId = String(tmdbId).replace(/^(tmdb_|tv_|movie_|series_)/, '');
-    if (!/^\d+$/.test(cleanId)) {
-      setIsAutoResolvingDirect(false);
-      return;
-    }
+    const hasNumericId = /^\d+$/.test(cleanId);
 
     let cancelled = false;
     const controller = new AbortController();
 
-    const autoResolveDebrid = async () => {
+    const applyNativeList = (nativeItems: SourceItem[], subtitles?: DirectSource['subtitles']) => {
+      if (nativeItems.length === 0 || cancelled) return false;
+      setBackendSources(nativeItems);
+      setHasFailedNative(false);
+      setDirectResult({
+        sources: nativeItems,
+        subtitles: subtitles || [],
+        provider: nativeItems[0].provider,
+      });
+      setActiveSourceUrl(nativeItems[0].url);
+      setSelectedEmbedUrl(null);
+      usePlayerStore.getState().updateMediaSource(nativeItems[0].url);
+      return true;
+    };
+
+    const lookupRankedTorrents = async (): Promise<TorrentItem[]> => {
+      if (!hasNumericId) return [];
+      const params = new URLSearchParams({
+        id: cleanId,
+        type,
+        season: String(season),
+        episode: String(episode),
+      });
+      const res = await fetch(`/api/torrents?${params.toString()}`, {
+        signal: makeTimeoutSignal(controller.signal, 4000),
+      });
+      if (!res.ok || cancelled) return [];
+      const data = (await res.json().catch(() => null)) as { sources?: TorrentItem[] } | null;
+      return rankAutoTorrents(data?.sources || [], playerPrefs.defaultQuality).slice(
+        0,
+        MAX_AUTO_TORRENT_CANDIDATES
+      );
+    };
+
+    const runElectronTorrentFirst = async () => {
       setIsAutoResolvingDirect(true);
       try {
-        const params = new URLSearchParams({
-          id: cleanId,
-          type,
-          season: String(season),
-          episode: String(episode),
-        });
+        const key = streamingOptimizer.getPreloadKey(tmdbId, type, Number(season), Number(episode));
+        const cached = streamingOptimizer.getPreloaded(key);
 
-        const lookupTimeout = AbortSignal.timeout(4000);
-        const lookupSignal =
-          typeof AbortSignal.any === 'function'
-            ? AbortSignal.any([controller.signal, lookupTimeout])
-            : controller.signal;
+        const optimizerPromise = (async (): Promise<DirectSource | null> => {
+          if (cached && cached.sources.length > 0) {
+            return cached as DirectSource;
+          }
+          try {
+            let timer: ReturnType<typeof setTimeout> | null = null;
+            const res = await Promise.race([
+              streamingOptimizer.preloadSources(
+                cleanId,
+                type,
+                Number(season),
+                Number(episode),
+                content?.title || '',
+                playerPrefs.audioLanguage
+              ),
+              new Promise<null>((resolve) => {
+                timer = setTimeout(() => resolve(null), 4000);
+              }),
+            ]);
+            if (timer) clearTimeout(timer);
+            return (res as DirectSource | null) || null;
+          } catch {
+            return null;
+          }
+        })();
 
-        const lookupRes = await fetch(`/api/torrents?${params.toString()}`, {
-          signal: lookupSignal,
-        });
-        if (!lookupRes.ok || cancelled) return;
+        const [torrentsResult, optimizerResult] = await Promise.allSettled([
+          lookupRankedTorrents(),
+          optimizerPromise,
+        ]);
 
-        const lookupData = (await lookupRes.json().catch(() => null)) as {
-          sources?: TorrentItem[];
-        } | null;
-        const best = pickBestAutoTorrent(lookupData?.sources || [], playerPrefs.defaultQuality);
-        if (!best || cancelled) return;
+        if (cancelled) return;
 
-        const resolveTimeout = AbortSignal.timeout(4500);
-        const resolveSignal =
-          typeof AbortSignal.any === 'function'
-            ? AbortSignal.any([controller.signal, resolveTimeout])
-            : controller.signal;
+        const rankedTorrents =
+          torrentsResult.status === 'fulfilled' ? torrentsResult.value : [];
+        const torrentItems: SourceItem[] = rankedTorrents.map((t) => ({
+          url: t.magnet,
+          type: 'magnet',
+          quality: t.quality,
+          provider: `${t.provider} P2P · ${t.quality}`,
+          size: t.size,
+          seeders: String(t.seeders || 0),
+        }));
 
-        const resolveRes = await fetch('/api/torrents/resolve', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-debrid-token': debrid.token,
-          },
-          body: JSON.stringify({
-            infoHash: best.infoHash,
-            magnet: best.magnet,
-            provider: debrid.provider,
-            fileIdx: best.fileIdx,
-          }),
-          signal: resolveSignal,
-        });
-        if (!resolveRes.ok || cancelled) return;
-
-        const data = (await resolveRes.json().catch(() => null)) as {
-          status?: string;
-          url?: string;
-        } | null;
-
-        if (!cancelled && data?.status === 'ready' && typeof data.url === 'string') {
-          const providerLabel = debrid.provider === 'torbox' ? 'TorBox' : 'Real-Debrid';
-          const directItem: SourceItem = {
-            url: data.url,
-            type: 'mp4',
-            quality: best.quality,
-            provider: `${providerLabel} · ${best.quality}`,
-          };
-          setActiveSourceUrl(directItem.url);
-          setSelectedEmbedUrl(null);
-          setDirectResult({
-            sources: [directItem],
-            subtitles: [],
-            provider: directItem.provider,
+        const optData = optimizerResult.status === 'fulfilled' ? optimizerResult.value : null;
+        const optNative = (optData?.sources || []).filter(isNativeSourceItem);
+        if (globalPrefs.av1MasterStream && optNative.length > 1) {
+          optNative.sort((a, b) => {
+            const aScore = a.url.toLowerCase().includes('av1') || a.url.toLowerCase().includes('10bit') ? 1 : 0;
+            const bScore = b.url.toLowerCase().includes('av1') || b.url.toLowerCase().includes('10bit') ? 1 : 0;
+            return bScore - aScore;
           });
-          usePlayerStore.getState().updateMediaSource(directItem.url);
-          setHasFailedNative(false);
+        }
+
+        const seenUrls = new Set(torrentItems.map((t) => t.url));
+        const combinedNative = [
+          ...torrentItems,
+          ...optNative.filter((s) => !seenUrls.has(s.url)),
+        ];
+
+        applyNativeList(combinedNative, optData?.subtitles);
+      } catch {
+        // Silent fallback to verified embed servers
+      } finally {
+        if (!cancelled) {
+          setIsAutoResolvingDirect(false);
+        }
+      }
+    };
+
+    const runWebDebridTorrentFirst = async () => {
+      if (!hasNumericId) {
+        setIsAutoResolvingDirect(false);
+        return;
+      }
+
+      const clientDebrid = readDebridConfig();
+      const hasClientDebrid = clientDebrid.provider !== 'none' && Boolean(clientDebrid.token);
+
+      let effectiveProvider: ActiveDebridProvider | null = hasClientDebrid
+        ? (clientDebrid.provider as ActiveDebridProvider)
+        : null;
+      const clientToken = hasClientDebrid ? clientDebrid.token : '';
+
+      if (!effectiveProvider) {
+        effectiveProvider = await fetchServerDebridCapability();
+        if (cancelled) return;
+      }
+
+      if (!effectiveProvider) {
+        setIsAutoResolvingDirect(false);
+        return;
+      }
+
+      setIsAutoResolvingDirect(true);
+      try {
+        const candidates = await lookupRankedTorrents();
+        if (candidates.length === 0 || cancelled) return;
+
+        const totalBudgetDeadline = Date.now() + 9000;
+        const providerLabel = getDebridProviderMeta(effectiveProvider)?.label || effectiveProvider;
+
+        for (const candidate of candidates) {
+          if (cancelled) return;
+          const remainingMs = totalBudgetDeadline - Date.now();
+          if (remainingMs <= 500) break;
+
+          const attemptTimeoutMs = Math.min(3500, remainingMs);
+          const headers: Record<string, string> = {
+            'Content-Type': 'application/json',
+          };
+          if (clientToken) {
+            headers['x-debrid-token'] = clientToken;
+          }
+
+          try {
+            const resolveRes = await fetch('/api/torrents/resolve', {
+              method: 'POST',
+              headers,
+              body: JSON.stringify({
+                infoHash: candidate.infoHash,
+                magnet: candidate.magnet,
+                provider: effectiveProvider,
+                fileIdx: candidate.fileIdx,
+                onlyIfCached: true,
+              }),
+              signal: makeTimeoutSignal(controller.signal, attemptTimeoutMs),
+            });
+
+            if (resolveRes.status === 401) {
+              // Invalid API key — stop probing immediately and fall back to embeds
+              break;
+            }
+            if (!resolveRes.ok || cancelled) continue;
+
+            const data = (await resolveRes.json().catch(() => null)) as {
+              status?: string;
+              url?: string;
+            } | null;
+
+            if (!cancelled && data?.status === 'ready' && typeof data.url === 'string') {
+              const directItem: SourceItem = {
+                url: data.url,
+                type: 'mp4',
+                quality: candidate.quality,
+                provider: `${providerLabel} · ${candidate.quality}`,
+              };
+              applyNativeList([directItem]);
+              break;
+            }
+          } catch {
+            // Try next cached candidate within remaining budget
+          }
         }
       } catch {
         // Silent fallback to instant embed server
@@ -382,165 +561,26 @@ export function useSourceState({
       }
     };
 
-    void autoResolveDebrid();
+    if (isElectron) {
+      void runElectronTorrentFirst();
+    } else {
+      void runWebDebridTorrentFirst();
+    }
 
     return () => {
       cancelled = true;
       controller.abort();
     };
-  }, [tmdbId, type, season, episode, initialSource, playerPrefs.preferTorrents, playerPrefs.defaultQuality]);
-
-  // Media store sync + silent background native source discovery (Electron only)
-  useEffect(() => {
-    let isCancelled = false;
-
-    const applyNativeCandidates = (sources: SourceItem[], baseResult?: Partial<DirectSource>) => {
-      const nativeSources = sources.filter(isNativeSourceItem);
-      if (nativeSources.length === 0) return false;
-      setHasFailedNative(false);
-      setDirectResult({
-        sources: nativeSources,
-        subtitles: baseResult?.subtitles || [],
-        provider: baseResult?.provider || nativeSources[0].provider,
-      });
-      setActiveSourceUrl(nativeSources[0].url);
-      setSelectedEmbedUrl(null);
-      usePlayerStore.getState().updateMediaSource(nativeSources[0].url);
-      return true;
-    };
-
-    const tryElectronTorrentFallback = async () => {
-      if (!playerPrefs.preferTorrents) return;
-      const cleanId = String(tmdbId).replace(/^(tmdb_|tv_|movie_|series_)/, '');
-      if (!/^\d+$/.test(cleanId)) return;
-      try {
-        const params = new URLSearchParams({
-          id: cleanId,
-          type,
-          season: String(season),
-          episode: String(episode),
-        });
-        const res = await fetch(`/api/torrents?${params.toString()}`, {
-          signal: AbortSignal.timeout(4000),
-        });
-        if (!res.ok || isCancelled) return;
-        const data = (await res.json().catch(() => null)) as { sources?: TorrentItem[] } | null;
-        const best = pickBestAutoTorrent(data?.sources || [], playerPrefs.defaultQuality);
-        if (!best || isCancelled) return;
-
-        const torrentItem: SourceItem = {
-          url: best.magnet,
-          type: 'magnet',
-          quality: best.quality,
-          provider: `${best.provider} P2P`,
-        };
-        setBackendSources([torrentItem]);
-        applyNativeCandidates([torrentItem], { provider: torrentItem.provider });
-      } catch {
-        // Embed server continues playing seamlessly
-      }
-    };
-
-    const syncMediaState = async () => {
-      setHasFailedNative(false);
-
-      const state = usePlayerStore.getState();
-      const isSameMedia =
-        state.currentMedia?.id === tmdbId &&
-        state.currentMedia?.season === Number(season) &&
-        state.currentMedia?.episode === Number(episode);
-
-      if (!isSameMedia) {
-        resetPlayer();
-        if (content) {
-          loadMedia({
-            id: tmdbId,
-            type,
-            title: content.title || 'Untitled',
-            poster: content.poster || '',
-            season: Number(season),
-            episode: Number(episode),
-            source: src,
-          });
-        }
-      } else if (src && state.currentMedia?.source !== src) {
-        usePlayerStore.getState().updateMediaSource(src);
-      }
-
-      // On standard web browsers, start embed playback immediately at t=0ms
-      // (unless Debrid auto-resolution handled direct HTTPS streaming above).
-      const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
-      if (!isElectron || initialSource) {
-        return;
-      }
-
-      const key = streamingOptimizer.getPreloadKey(tmdbId, type, Number(season), Number(episode));
-      const cached = streamingOptimizer.getPreloaded(key);
-
-      if (cached && cached.sources.length > 0) {
-        if (isCancelled) return;
-        setBackendSources(cached.sources as SourceItem[]);
-        const foundNative = applyNativeCandidates(cached.sources as SourceItem[], cached as DirectSource);
-        if (!foundNative) {
-          await tryElectronTorrentFallback();
-        }
-        return;
-      }
-
-      try {
-        const result = await streamingOptimizer.preloadSources(
-          String(tmdbId).replace('tmdb_', ''),
-          type,
-          Number(season),
-          Number(episode),
-          content?.title || '',
-          playerPrefs.audioLanguage
-        );
-
-        if (isCancelled) return;
-
-        if (!result || result.sources.length === 0) {
-          await tryElectronTorrentFallback();
-          return;
-        }
-
-        const prioritizedSources = [...result.sources];
-        if (globalPrefs.av1MasterStream) {
-          prioritizedSources.sort((a, b) => {
-            const aScore = a.url.toLowerCase().includes('av1') || a.url.toLowerCase().includes('10bit') ? 1 : 0;
-            const bScore = b.url.toLowerCase().includes('av1') || b.url.toLowerCase().includes('10bit') ? 1 : 0;
-            return bScore - aScore;
-          });
-        }
-
-        setBackendSources(prioritizedSources as SourceItem[]);
-        const foundNative = applyNativeCandidates(prioritizedSources as SourceItem[], result as DirectSource);
-        if (!foundNative) {
-          await tryElectronTorrentFallback();
-        }
-      } catch {
-        if (!isCancelled) {
-          await tryElectronTorrentFallback();
-        }
-      }
-    };
-
-    void syncMediaState();
-
-    return () => {
-      isCancelled = true;
-    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     tmdbId,
     season,
     episode,
     type,
     initialSource,
-    playerPrefs.audioLanguage,
     playerPrefs.preferTorrents,
     playerPrefs.defaultQuality,
-    loadMedia,
-    resetPlayer,
+    playerPrefs.audioLanguage,
     globalPrefs.av1MasterStream,
   ]);
 
@@ -569,7 +609,7 @@ export function useSourceState({
     return () => clearInterval(interval);
   }, [type, hasNext, nextSeasonNumber, nextEpisodeNumber, tmdbId, content?.title, playerPrefs.audioLanguage]);
 
-  const handleSourceSelect = useCallback(
+  const activateSource = useCallback(
     (source: SourceItem) => {
       const isNative = isNativeSourceItem(source);
       const { updateMediaSource } = usePlayerStore.getState();
@@ -592,6 +632,14 @@ export function useSourceState({
       }
     },
     [directResult?.subtitles]
+  );
+
+  const handleSourceSelect = useCallback(
+    (source: SourceItem) => {
+      nativeFailoverCountRef.current = 0;
+      activateSource(source);
+    },
+    [activateSource]
   );
 
   const advanceSessionSource = useCallback(() => {
@@ -626,8 +674,13 @@ export function useSourceState({
       const currentIdx = allSources.findIndex((s) => s.url === activeSourceUrl);
       const nextSource = currentIdx >= 0 ? allSources[currentIdx + 1] : undefined;
 
-      if (nextSource && isNativeSourceItem(nextSource)) {
-        handleSourceSelect(nextSource);
+      if (
+        nextSource &&
+        isNativeSourceItem(nextSource) &&
+        nativeFailoverCountRef.current < MAX_NATIVE_FAILOVER_RETRIES
+      ) {
+        nativeFailoverCountRef.current += 1;
+        activateSource(nextSource);
         return false;
       }
 
@@ -635,10 +688,12 @@ export function useSourceState({
       setDirectResult(null);
       setActiveSourceUrl('');
       setSelectedEmbedUrl(null);
+      failoverAttemptRef.current = 0;
+      setFailoverAttempt(0);
       setHasFailedNative(true);
       return true;
     },
-    [allSources, activeSourceUrl, handleSourceSelect]
+    [allSources, activeSourceUrl, activateSource]
   );
 
   // Session-scoped source events (never mutate persistent preferred server in Settings)
@@ -647,8 +702,9 @@ export function useSourceState({
       const customEvent = event as CustomEvent<SourceItem>;
       if (customEvent?.detail?.url) {
         failoverAttemptRef.current = 0;
+        nativeFailoverCountRef.current = 0;
         setFailoverAttempt(0);
-        handleSourceSelect(customEvent.detail);
+        activateSource(customEvent.detail);
       }
     };
 
@@ -657,6 +713,7 @@ export function useSourceState({
       const sourceId = customEvent?.detail?.sourceId;
       if (!sourceId || !SOURCES.some((s) => s.id === sourceId)) return;
       failoverAttemptRef.current = 0;
+      nativeFailoverCountRef.current = 0;
       setFailoverAttempt(0);
       setDirectResult(null);
       setActiveSourceUrl('');
@@ -667,6 +724,7 @@ export function useSourceState({
 
     const handleNextSource = () => {
       failoverAttemptRef.current = 0;
+      nativeFailoverCountRef.current = 0;
       setFailoverAttempt(0);
       advanceSessionSource();
     };
@@ -679,7 +737,7 @@ export function useSourceState({
       window.removeEventListener('AG_SELECT_SOURCE', handleSelectSource);
       window.removeEventListener('AG_NEXT_SOURCE', handleNextSource);
     };
-  }, [handleSourceSelect, advanceSessionSource]);
+  }, [activateSource, advanceSessionSource]);
 
   return {
     src,

@@ -17,11 +17,13 @@ import {
   AlertCircle,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import type {
-  DebridConfig,
-  DebridProvider,
-  DebridResolveResult,
-  TorrentItem,
+import {
+  DEBRID_PROVIDERS,
+  getDebridProviderMeta,
+  type DebridConfig,
+  type DebridProvider,
+  type DebridResolveResult,
+  type TorrentItem,
 } from '@/hooks/useTorrentSources';
 
 interface TorrentsDrawerProps {
@@ -66,6 +68,9 @@ export function TorrentsDrawer({
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
+  const activeMeta = getDebridProviderMeta(debridConfig.provider);
+  const activeProviderLabel = activeMeta?.label || 'Debrid';
+  const draftMeta = getDebridProviderMeta(draftProvider);
 
   const filteredTorrents = useMemo(() => {
     if (qualityFilter === 'ALL') return torrents;
@@ -75,7 +80,7 @@ export function TorrentsDrawer({
   if (!show) return null;
 
   const openDebridSetup = () => {
-    setDraftProvider(debridConfig.provider === 'none' ? 'real-debrid' : debridConfig.provider);
+    setDraftProvider(debridConfig.provider === 'none' ? 'torbox' : debridConfig.provider);
     setDraftToken(debridConfig.token);
     setShowDebridSetup(true);
   };
@@ -134,14 +139,14 @@ export function TorrentsDrawer({
       return;
     }
 
-    // Web without Debrid: open quick-connect prompt so user can link Real-Debrid/TorBox or use Magnet
+    // Web without Debrid: open quick-connect prompt so user can link a free-tier or paid Debrid service
     if (!hasDebrid) {
       openDebridSetup();
       setStatusByHash((prev) => ({
         ...prev,
         [torrent.infoHash]: {
           kind: 'info',
-          text: 'Connect Real-Debrid or TorBox for instant in-browser playback, or use Open Magnet.',
+          text: 'Connect a Debrid service (free tiers available) for instant in-browser playback, or use Open Magnet.',
         },
       }));
       return;
@@ -153,14 +158,13 @@ export function TorrentsDrawer({
     setResolvingHash(null);
 
     if (result.status === 'ready') {
-      const providerLabel = debridConfig.provider === 'torbox' ? 'TorBox' : 'Real-Debrid';
       window.dispatchEvent(
         new CustomEvent('AG_PLAY_DIRECT_SOURCE', {
           detail: {
             url: result.url,
             type: 'mp4',
             quality: torrent.quality,
-            provider: `${providerLabel} · ${torrent.quality}`,
+            provider: `${activeProviderLabel} · ${torrent.quality}`,
           },
         })
       );
@@ -170,7 +174,7 @@ export function TorrentsDrawer({
         ...prev,
         [torrent.infoHash]: {
           kind: 'info',
-          text: `Caching on ${debridConfig.provider === 'torbox' ? 'TorBox' : 'Real-Debrid'} (${result.progress}%) — try another high-seed torrent or retry shortly.`,
+          text: `Caching on ${activeProviderLabel} (${result.progress}%) — try another high-seed torrent or retry shortly.`,
         },
       }));
     } else {
@@ -247,8 +251,8 @@ export function TorrentsDrawer({
                   />
                   <span className={cn('truncate', hasDebrid ? 'text-emerald-300' : 'text-zinc-300')}>
                     {hasDebrid
-                      ? `${debridConfig.provider === 'torbox' ? 'TorBox' : 'Real-Debrid'} connected · Native HTTPS streaming`
-                      : 'Browser mode · Connect Debrid for in-player streaming or open Magnet'}
+                      ? `${activeProviderLabel} connected · Native HTTPS streaming`
+                      : 'Browser mode · Connect Debrid (free tiers) or open Magnet'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -277,28 +281,59 @@ export function TorrentsDrawer({
                   <p className="text-[11px] text-zinc-400 leading-relaxed">
                     Your API key is stored only in this browser&apos;s <code className="text-zinc-200">localStorage</code> and sent directly to resolve HTTPS streams.
                   </p>
-                  <div className="flex gap-2">
-                    {(['real-debrid', 'torbox'] as const).map((provider) => (
-                      <button
-                        key={provider}
-                        type="button"
-                        onClick={() => setDraftProvider(provider)}
-                        className={cn(
-                          'flex-1 h-9 rounded-xl text-xs font-semibold border transition-colors',
-                          draftProvider === provider
-                            ? 'bg-primary text-black border-primary'
-                            : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10'
-                        )}
-                      >
-                        {provider === 'real-debrid' ? 'Real-Debrid' : 'TorBox'}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {DEBRID_PROVIDERS.map((provider) => {
+                      const active = draftProvider === provider.id;
+                      return (
+                        <button
+                          key={provider.id}
+                          type="button"
+                          onClick={() => setDraftProvider(provider.id)}
+                          className={cn(
+                            'px-2.5 py-2 rounded-xl text-left border transition-colors flex items-center justify-between gap-1.5',
+                            active
+                              ? 'bg-primary text-white border-primary'
+                              : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10'
+                          )}
+                        >
+                          <span className="text-xs font-semibold truncate">{provider.label}</span>
+                          <span
+                            className={cn(
+                              'text-[9px] font-semibold uppercase tracking-wide px-1.5 py-0.5 rounded shrink-0',
+                              active
+                                ? 'bg-black/25 text-white'
+                                : provider.badge === 'Free Tier'
+                                  ? 'bg-emerald-500/15 text-emerald-400'
+                                  : provider.badge === '7-Day Trial'
+                                    ? 'bg-amber-500/15 text-amber-300'
+                                    : 'bg-white/10 text-zinc-400'
+                            )}
+                          >
+                            {provider.badge}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
+                  {draftMeta && (
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                      <span className="truncate">{draftMeta.hint}</span>
+                      <a
+                        href={draftMeta.keyUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 text-zinc-200 hover:text-white underline underline-offset-2 shrink-0"
+                      >
+                        <span>Get API key</span>
+                        <ExternalLink size={10} />
+                      </a>
+                    </div>
+                  )}
                   <input
                     type="password"
                     value={draftToken}
                     onChange={(e) => setDraftToken(e.target.value)}
-                    placeholder={`Paste ${draftProvider === 'torbox' ? 'TorBox' : 'Real-Debrid'} API key`}
+                    placeholder={`Paste ${draftMeta?.label || 'Debrid'} API key`}
                     className="w-full h-10 rounded-xl bg-black/50 border border-white/15 px-3 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-primary/60"
                   />
                   <div className="flex items-center justify-between gap-2">

@@ -23,7 +23,7 @@ export const CinematicRail: React.FC = () => {
   return (
     <nav
       aria-label="Mobile navigation"
-      className="md:hidden fixed bottom-0 inset-x-0 z-40 h-16 bg-background/95 backdrop-blur-md border-t border-white/10 flex items-center justify-around px-2"
+      className="md:hidden fixed bottom-0 inset-x-0 z-40 h-14 bg-background/95 backdrop-blur-sm border-t border-border swiss-hairline flex items-center justify-around px-1"
     >
       {navItems.slice(0, 3).map((item) => {
         const isActive =
@@ -34,11 +34,13 @@ export const CinematicRail: React.FC = () => {
             key={item.href}
             href={item.href}
             className={cn(
-              'flex flex-col items-center justify-center gap-1 flex-1 h-full text-[11px] font-medium transition-colors',
-              isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+              'flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-[10px] font-medium transition-colors border-t-2',
+              isActive
+                ? 'border-primary text-foreground font-semibold'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
             )}
           >
-            <item.icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
+            <item.icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
             <span>{item.label}</span>
           </Link>
         );
@@ -47,10 +49,10 @@ export const CinematicRail: React.FC = () => {
       <button
         type="button"
         onClick={() => setSearchOpen(true)}
-        className="flex flex-col items-center justify-center gap-1 flex-1 h-full text-[11px] font-medium text-muted-foreground hover:text-foreground transition-colors"
+        className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-[10px] font-medium text-muted-foreground hover:text-foreground transition-colors border-t-2 border-transparent"
         aria-label="Search"
       >
-        <Search size={20} strokeWidth={1.75} />
+        <Search size={18} strokeWidth={1.75} />
         <span>Search</span>
       </button>
 
@@ -62,11 +64,13 @@ export const CinematicRail: React.FC = () => {
             key={item.href}
             href={item.href}
             className={cn(
-              'flex flex-col items-center justify-center gap-1 flex-1 h-full text-[11px] font-medium transition-colors',
-              isActive ? 'text-primary' : 'text-muted-foreground hover:text-foreground'
+              'flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-[10px] font-medium transition-colors border-t-2',
+              isActive
+                ? 'border-primary text-foreground font-semibold'
+                : 'border-transparent text-muted-foreground hover:text-foreground'
             )}
           >
-            <item.icon size={20} strokeWidth={isActive ? 2.25 : 1.75} />
+            <item.icon size={18} strokeWidth={isActive ? 2.25 : 1.75} />
             <span>{item.label}</span>
           </Link>
         );

@@ -1693,8 +1693,15 @@ export const prioritizeContent = (contents: Content[], preferences?: Recommendat
     Object.entries(preferences.cinematicWeights || {}).forEach(([vibeId, weight]) => {
       const vibeConfig = VIBE_MAP[vibeId];
       if (vibeConfig) {
-        // If content matches vibe genres, apply weight
-        if (vibeConfig.genres.some(gId => c.genres?.includes(gId.toString()))) {
+        const vibeGenreNames = vibeConfig.genres
+          .map(gId => TMDB_ID_TO_GENRE[gId])
+          .filter(Boolean)
+          .map(name => name.toLowerCase());
+        const hasMatch = c.genres?.some(g =>
+          vibeGenreNames.includes(String(g).toLowerCase()) ||
+          vibeConfig.genres.includes(Number(g))
+        );
+        if (hasMatch) {
           score += weight * 15;
         }
       }
@@ -1927,36 +1934,41 @@ export interface RecommendationPreferences {
 }
 
 export const generateEditorialJustification = (content: Content, preferences?: RecommendationPreferences): string => {
-  if (!preferences) return "Selected for its exceptional cinematic quality and directorial integrity.";
+  if (!preferences) return 'Popular pick';
 
   // 1. Heritage Match
   if (preferences.heritage?.some(h => content.originCountry?.includes(h))) {
     const country = content.originCountry?.find(h => preferences.heritage?.includes(h));
-    return `A masterpiece of ${country || 'regional'} cinema, aligned with your heritage profile.`;
+    return `Aligned with your ${country || 'regional'} taste`;
   }
 
   // 2. Vibe Match
   const matchingVibe = (preferences.vibes || []).find(v => {
     const map = VIBE_MAP[v.toLowerCase()];
     return map && (
-      map.genres.some(g => content.genres?.includes(String(g))) ||
+      map.genres.some(gId => {
+        const gName = TMDB_ID_TO_GENRE[gId];
+        return gName && content.genres?.some(cg => cg.toLowerCase() === gName.toLowerCase());
+      }) ||
       content.description?.toLowerCase().includes(v.toLowerCase())
     );
   });
   if (matchingVibe) {
-    return `Inspired by your appreciation for ${matchingVibe} cinematic experiences.`;
+    return `Matches your ${matchingVibe} mood`;
   }
 
   // 3. Genre Match
-  const matchingGenre = (preferences.genres || []).find(g => content.genres?.includes(g));
+  const matchingGenre = (preferences.genres || []).find(g =>
+    content.genres?.some(cg => cg.toLowerCase() === g.toLowerCase())
+  );
   if (matchingGenre) {
-    return `Selected as a vanguard entry in the ${matchingGenre} genre.`;
+    return `Matches your ${matchingGenre} taste`;
   }
 
-  // 4. Fallback (Institutional)
-  if (content.rating && content.rating >= 8.5) {
-    return "An S-Class production inducted for its absolute thematic and visual purity.";
+  // 4. Fallback
+  if (content.rating && content.rating >= 8.0) {
+    return `Critically acclaimed · ${content.rating.toFixed(1)}`;
   }
 
-  return "A cornerstone selection from our curated cinematic archive.";
+  return 'Trending pick';
 };

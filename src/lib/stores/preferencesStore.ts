@@ -9,6 +9,7 @@ import { subscribeWithSelector } from 'zustand/middleware';
 import { shallow } from 'zustand/shallow';
 import { SOURCES } from '@/lib/config/sources';
 import { createIDBStorage } from '@/lib/utils/storage';
+import { useThemeStore } from '@/lib/stores/themeStore';
 
 // Types
 export type Theme = 'Nova' | 'ocean' | 'cyberpunk' | 'oled' | 'heritage' | 'aurora' | 'titanium' | 'ghost';
@@ -339,15 +340,7 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
         // UI Preferences Actions
         setTheme: theme => {
           set({ theme });
-
-          // Apply theme to DOM immediately
-          if (typeof document !== 'undefined') {
-            const root = document.documentElement;
-            root.classList.remove('theme-Nova', 'theme-ocean', 'theme-cyberpunk', 'theme-oled', 'theme-heritage', 'theme-aurora', 'theme-titanium', 'theme-ghost');
-            if (theme !== 'Nova') {
-              root.classList.add(`theme-${theme}`);
-            }
-          }
+          useThemeStore.getState().setTheme(theme);
         },
 
         setLanguage: language => set({ language }),
@@ -469,10 +462,7 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
           });
 
           // Apply theme to DOM
-          if (typeof document !== 'undefined') {
-            const root = document.documentElement;
-            root.classList.remove('theme-Nova', 'theme-ocean', 'theme-cyberpunk', 'theme-oled', 'theme-heritage', 'theme-aurora', 'theme-titanium', 'theme-ghost');
-          }
+          useThemeStore.getState().setTheme('Nova');
         },
 
         resetToDefaults: category => {

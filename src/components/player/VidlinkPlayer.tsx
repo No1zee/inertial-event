@@ -260,6 +260,7 @@ export function VidlinkPlayer({
       episode: type !== 'movie' ? Number(episode) : undefined,
       nextSeason: nextSeasonNumber,
       nextEpisode: nextEpisodeNumber,
+      genres: content.genres || content.genre_names || [],
     });
   }, [content, tmdbId, type, season, episode, nextSeasonNumber, nextEpisodeNumber, addToHistory]);
 
@@ -427,6 +428,7 @@ export function VidlinkPlayer({
                 tmdbId={tmdbId}
                 subtitles={memoizedSubtitles}
                 cast={memoizedCast}
+                genres={content?.genres || content?.genre_names}
                 provider={directResult?.provider || (activeSourceUrl ? 'Direct Stream' : undefined)}
                 onNext={onNext}
                 onPrev={onPrev}
@@ -556,6 +558,8 @@ export function VidlinkPlayer({
                       poster: content?.poster || '',
                       backdrop: content?.backdrop || '',
                       favorite: false,
+                      genres: content?.genres || content?.genre_names || [],
+                      rating: content?.rating,
                     })
               }
               onDownload={() => {}}

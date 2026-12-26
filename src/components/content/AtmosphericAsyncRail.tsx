@@ -20,12 +20,16 @@ interface AtmosphericAsyncRailProps {
   config: RailConfig;
   type?: string;
   salt?: number | string;
+  indexLabel?: string;
+  deferred?: boolean;
 }
 
 export function AtmosphericAsyncRail({
   config,
   type = 'global',
   salt,
+  indexLabel,
+  deferred = false,
 }: AtmosphericAsyncRailProps) {
   const hydrated = useHydrated();
   const { data, isLoading, isError } = useQuery<Content[]>({
@@ -41,21 +45,28 @@ export function AtmosphericAsyncRail({
 
   if (isLoading || !hydrated) {
     return (
-      <div className="px-4 sm:px-6 lg:px-10 space-y-4 animate-pulse">
-        <div className="h-5 w-48 bg-zinc-800/80 rounded-full" />
-        <div className="flex gap-4 overflow-hidden">
+      <div
+        className={cn(
+          'px-4 sm:px-6 lg:px-10 pt-3 pb-1 space-y-2.5 border-t border-border animate-pulse',
+          deferred && 'rail-deferred'
+        )}
+      >
+        <div className="h-4 w-44 bg-muted rounded-xs" />
+        <div className="flex gap-3 overflow-hidden">
           {[1, 2, 3, 4, 5, 6].map((i) => (
-            <div
-              key={i}
-              className={cn(
-                'rounded-2xl bg-zinc-900/70 border border-white/5 shrink-0',
-                config.aspectRatio === '21:9' || config.aspectRatio === 'ultrawide'
-                  ? 'w-[300px] md:w-[380px] aspect-21/9'
-                  : config.aspectRatio === '16:9' || config.aspectRatio === 'landscape'
-                    ? 'w-[260px] md:w-[320px] aspect-video'
-                    : 'w-[150px] md:w-[185px] aspect-2/3'
-              )}
-            />
+            <div key={i} className="space-y-2 shrink-0">
+              <div
+                className={cn(
+                  'rounded-sm bg-card border border-border',
+                  config.aspectRatio === '21:9' || config.aspectRatio === 'ultrawide'
+                    ? 'w-[290px] sm:w-[345px] md:w-[385px] aspect-21/9'
+                    : config.aspectRatio === '16:9' || config.aspectRatio === 'landscape'
+                      ? 'w-[250px] sm:w-[285px] md:w-[304px] aspect-video'
+                      : 'w-[146px] sm:w-[168px] md:w-[180px] aspect-2/3'
+                )}
+              />
+              <div className="h-3 w-28 bg-muted rounded-xs" />
+            </div>
           ))}
         </div>
       </div>
@@ -74,6 +85,8 @@ export function AtmosphericAsyncRail({
       providerId={config.providerId}
       railId={config.id}
       playTrailerOnClick={config.playTrailerOnClick}
+      indexLabel={indexLabel}
+      deferred={deferred}
     />
   );
 }

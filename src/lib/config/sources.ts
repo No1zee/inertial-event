@@ -9,14 +9,14 @@ export type StreamingSource = {
 };
 
 export const THEME_ACCENT_HEX: Record<string, string> = {
-  Nova: '#eb1447',
+  Nova: '#f01828',
   ocean: '#0ea5e9',
   cyberpunk: '#ff00bb',
   oled: '#ffffff',
   heritage: '#ffb700',
   aurora: '#10b981',
   titanium: '#94a3b8',
-  ghost: '#eb1447',
+  ghost: '#f01828',
 };
 
 export function getThemeAccentHex(theme?: string): string {

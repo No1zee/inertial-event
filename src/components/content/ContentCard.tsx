@@ -90,6 +90,9 @@ const ContentCard = memo(function ContentCard({
         poster: item.poster || item.poster_path || '',
         backdrop: item.backdrop || item.backdrop_path || '',
         favorite: false,
+        genres: item.genres || item.genre_names || [],
+        rating: item.rating,
+        year: Number(releaseYear) || undefined,
       });
     }
   };
@@ -185,103 +188,106 @@ const ContentCard = memo(function ContentCard({
         }
       }}
       className={cn(
-        'relative rounded-2xl overflow-hidden bg-zinc-900 cursor-pointer group shrink-0 border border-white/10 hover:border-white/30 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-primary',
-        (aspectRatio === 'portrait' || aspectRatio === 'poster') && 'aspect-2/3 w-[150px] sm:w-[175px] md:w-[190px]',
-        (aspectRatio === 'landscape' || aspectRatio === '16:9') && 'aspect-video w-[260px] sm:w-[300px] md:w-[320px]',
-        (aspectRatio === '21:9' || aspectRatio === 'ultrawide') && 'aspect-21/9 w-[300px] sm:w-[360px] md:w-[400px]',
-        aspectRatio === 'square' && 'aspect-square w-[160px] md:w-[200px]',
+        'flex flex-col gap-2 cursor-pointer group shrink-0 outline-none rounded-sm',
+        (aspectRatio === 'portrait' || aspectRatio === 'poster') && 'w-[146px] sm:w-[168px] md:w-[180px]',
+        (aspectRatio === 'landscape' || aspectRatio === '16:9') && 'w-[250px] sm:w-[285px] md:w-[304px]',
+        (aspectRatio === '21:9' || aspectRatio === 'ultrawide') && 'w-[290px] sm:w-[345px] md:w-[385px]',
+        aspectRatio === 'square' && 'w-[156px] md:w-[190px]',
         aspectRatio === 'fill' && 'w-full h-full',
         className
       )}
     >
-      <OptimizedImage
-        src={sourceUrl}
-        alt={item.title}
-        fill
-        priority={priority}
-        className="object-cover transition-transform duration-300 group-hover:scale-105"
-        sizes={isLandscape ? '(max-width: 768px) 300px, 360px' : '(max-width: 768px) 175px, 200px'}
-      />
-
-      {/* Clean readability gradient */}
-      <div className="absolute inset-0 bg-linear-to-t from-black/90 via-black/20 to-transparent" />
-
-      {/* Top quick actions: rating pill left, watchlist right */}
-      <div className="absolute top-2.5 inset-x-2.5 z-20 flex items-center justify-between gap-2">
-        {rating ? (
-          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/70 border border-white/10 text-[11px] font-semibold text-white">
-            <Star size={10} className="text-yellow-400 fill-yellow-400" />
-            {rating}
-          </span>
-        ) : (
-          <span />
+      {/* Sharp unobstructed artwork frame */}
+      <div
+        className={cn(
+          'relative w-full rounded-sm overflow-hidden bg-card border border-border swiss-hairline group-hover:border-foreground/50 transition-colors',
+          (aspectRatio === 'portrait' || aspectRatio === 'poster') && 'aspect-2/3',
+          (aspectRatio === 'landscape' || aspectRatio === '16:9') && 'aspect-video',
+          (aspectRatio === '21:9' || aspectRatio === 'ultrawide') && 'aspect-21/9',
+          aspectRatio === 'square' && 'aspect-square',
+          aspectRatio === 'fill' && 'flex-1 min-h-0'
         )}
+      >
+        <OptimizedImage
+          src={sourceUrl}
+          alt={item.title}
+          fill
+          priority={priority}
+          className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          sizes={isLandscape ? '(max-width: 768px) 285px, 340px' : '(max-width: 768px) 168px, 190px'}
+        />
+
+        {/* Top quick tags: tabular rating left, square My List toggle right */}
+        <div className="absolute top-2 inset-x-2 z-20 flex items-center justify-between gap-2">
+          {rating ? (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-black/80 text-[10px] font-semibold text-white tabular-nums">
+              <Star size={9} className="text-yellow-400 fill-yellow-400" />
+              {rating}
+            </span>
+          ) : (
+            <span />
+          )}
+
+          <button
+            type="button"
+            onClick={toggleWatchlist}
+            aria-label={inLibrary ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
+            title={inLibrary ? 'Remove from My List' : 'Add to My List'}
+            data-testid="watchlist-button"
+            className={cn(
+              'w-7 h-7 rounded-[2px] flex items-center justify-center border transition-colors',
+              inLibrary
+                ? 'bg-primary text-white border-primary'
+                : 'bg-black/75 text-white border-white/20 hover:bg-black'
+            )}
+          >
+            {inLibrary ? <Check size={13} strokeWidth={2.5} /> : <Plus size={13} />}
+          </button>
+        </div>
+
+        {/* Crisp Play action revealed on hover, focus-within, and touch */}
+        <button
+          type="button"
+          onClick={handlePlay}
+          aria-label={`Play ${item.title}`}
+          title={`Play ${item.title}`}
+          data-testid="play-button"
+          className="card-play-reveal absolute bottom-2 right-2 z-20 w-8 h-8 rounded-sm bg-white hover:bg-primary text-black hover:text-white flex items-center justify-center shadow-md transition-colors"
+        >
+          <Play size={14} className="fill-current ml-0.5" />
+        </button>
+
+        <CardProgressBar item={item} />
+      </div>
+
+      {/* Below-image Swiss catalog caption */}
+      <div
+        data-testid="content-overlay"
+        className="flex items-start justify-between gap-2 px-0.5 min-w-0"
+      >
+        <div className="min-w-0 flex-1">
+          <h3 className="text-[13px] font-semibold text-foreground leading-snug truncate">
+            {item.title}
+          </h3>
+          <p className="text-[11px] text-muted-foreground tabular-nums truncate mt-0.5">
+            {typeLabel}
+            {releaseYear ? ` · ${releaseYear}` : ''}
+          </p>
+        </div>
 
         <button
           type="button"
-          onClick={toggleWatchlist}
-          aria-label={inLibrary ? `Remove ${item.title} from My List` : `Add ${item.title} to My List`}
-          title={inLibrary ? 'Remove from My List' : 'Add to My List'}
-          data-testid="watchlist-button"
-          className={cn(
-            'w-7 h-7 rounded-full flex items-center justify-center border transition-colors',
-            inLibrary
-              ? 'bg-primary text-black border-primary'
-              : 'bg-black/65 text-white border-white/15 hover:bg-black/90'
-          )}
+          onClick={(e) => {
+            e.stopPropagation();
+            handleOpenDetails();
+          }}
+          aria-label={`Details for ${item.title}`}
+          title="More Info"
+          className="w-7 h-7 rounded-sm border border-border bg-card hover:border-foreground/50 text-muted-foreground hover:text-foreground flex items-center justify-center transition-colors shrink-0"
         >
-          {inLibrary ? <Check size={14} strokeWidth={2.5} /> : <Plus size={14} />}
+          <Info size={13} />
         </button>
       </div>
-
-      {/* Bottom metadata + 1-click Play & More Info */}
-      <div
-        data-testid="content-overlay"
-        className="absolute inset-x-3 bottom-3 z-20 flex items-end justify-between gap-2"
-      >
-        <div className="min-w-0 flex-1 space-y-0.5">
-          <h3 className="font-bold text-white text-sm leading-tight truncate">
-            {item.title}
-          </h3>
-          <div className="flex items-center gap-1.5 text-[11px] text-zinc-300 font-medium">
-            <span>{typeLabel}</span>
-            {releaseYear && (
-              <>
-                <span className="opacity-40">·</span>
-                <span>{releaseYear}</span>
-              </>
-            )}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleOpenDetails();
-            }}
-            aria-label={`Details for ${item.title}`}
-            title="More Info"
-            className="flex w-8 h-8 rounded-full bg-black/70 hover:bg-white/25 border border-white/15 text-white items-center justify-center transition-colors"
-          >
-            <Info size={14} />
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePlay}
-            aria-label={`Play ${item.title}`}
-            title={`Play ${item.title}`}
-            data-testid="play-button"
-            className="w-9 h-9 rounded-full bg-white hover:bg-primary text-black flex items-center justify-center shadow-lg transition-transform active:scale-95"
-          >
-            <Play size={15} className="fill-black ml-0.5" />
-          </button>
-        </div>
-      </div>
-
-      <CardProgressBar item={item} />
     </div>
   );
 });
@@ -308,21 +314,16 @@ function CardProgressBar({ item }: { item: Content }) {
 
   return (
     <>
-      <div className="absolute bottom-0 left-0 right-0 h-1 bg-white/15 z-30">
+      <div className="absolute bottom-0 left-0 right-0 h-[3px] bg-black/50 z-30">
         <div
           className="h-full bg-primary transition-[width] duration-300"
           style={{ width: `${Math.min(100, progress)}%` }}
         />
       </div>
       {resumeData && resumeData.currentTime > 30 && (
-        <div className="absolute top-11 left-2.5 z-20 inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-black/75 border border-white/10 text-[10px] font-semibold text-white tabular-nums">
-          <Clock size={10} className="text-primary" />
+        <div className="absolute top-10 left-2 z-20 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-[2px] bg-black/80 text-[10px] font-medium text-white tabular-nums">
+          <Clock size={9} className="text-primary" />
           <span>{formatTime(resumeData.currentTime)}</span>
-          {resumeData.season && (
-            <span className="text-zinc-300">
-              · S{resumeData.season}E{resumeData.episode}
-            </span>
-          )}
         </div>
       )}
     </>

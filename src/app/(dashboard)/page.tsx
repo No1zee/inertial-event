@@ -6,12 +6,14 @@ import { useInView } from 'react-intersection-observer';
 import { useRouter } from 'next/navigation';
 import { Play, Sparkles, History } from 'lucide-react';
 import { CinemaMarquee } from '@/components/content/CinemaMarquee';
+import { AtmosphericRail } from '@/components/content/AtmosphericRail';
 import { AtmosphericAsyncRail } from '@/components/content/AtmosphericAsyncRail';
 import { StudioRail } from '@/components/home/StudioRail';
 import { OptimizedImage } from '@/components/ui/OptimizedImage';
 import { contentApi } from '@/lib/api/content';
-import { useActiveProfile, useContinueWatching } from '@/lib/stores/localDataStore';
+import { useContinueWatching } from '@/lib/stores/localDataStore';
 import { useUIStore } from '@/lib/stores/uiStore';
+import { useRecommendations } from '@/hooks/useRecommendations';
 import { useHydrated } from '@/lib/hooks/useHydrated';
 import { Content } from '@/lib/types/content';
 import { cn } from '@/lib/utils';
@@ -174,9 +176,9 @@ const RAIL_CONFIGS: RailConfig[] = [
 export default function DashboardPage() {
   const hydrated = useHydrated();
   const router = useRouter();
-  const activeProfile = useActiveProfile();
   const continueWatching = useContinueWatching();
   const openContentModal = useUIStore((state) => state.openContentModal);
+  const { pickedForYou, becauseYouWatched, heroItems, subtitle } = useRecommendations();
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('all');
   const [visibleCount, setVisibleCount] = useState(5);
@@ -205,26 +207,25 @@ export default function DashboardPage() {
   }, [isSentinelInView, visibleCount, filteredRails.length]);
 
   const { data: trending } = useQuery<Content[]>({
-    queryKey: ['trending', activeProfile?.preferences],
-    queryFn: async () => {
-      const baseTrending = await contentApi.getTrending(1);
-      if (
-        activeProfile?.preferences?.genres?.length ||
-        activeProfile?.preferences?.vibes?.length
-      ) {
-        return contentApi.getPersonalizedMix(baseTrending, activeProfile.preferences);
-      }
-      return baseTrending;
-    },
+    queryKey: ['trending', 'home-baseline'],
+    queryFn: () => contentApi.getTrending(1),
     enabled: hydrated,
     staleTime: 1000 * 60 * 60, // 1 hour
     refetchOnWindowFocus: false,
   });
 
+  const resolvedHeroItems = heroItems.length > 0 ? heroItems : trending || [];
+
   const handleSurpriseMe = () => {
-    if (!trending || trending.length === 0) return;
-    const highRated = trending.filter((item) => (item.rating || 0) >= 6.8);
-    const pool = highRated.length > 0 ? highRated : trending;
+    const sarPool = pickedForYou.slice(0, 10);
+    const pool =
+      sarPool.length > 0
+        ? sarPool
+        : (trending || []).filter((item) => (item.rating || 0) >= 6.8).length > 0
+          ? (trending || []).filter((item) => (item.rating || 0) >= 6.8)
+          : trending || [];
+
+    if (pool.length === 0) return;
     const pick = pool[Math.floor(Math.random() * pool.length)];
     if (pick) {
       openContentModal(pick);
@@ -239,16 +240,21 @@ export default function DashboardPage() {
   const firstBatch = displayedRails.slice(0, 3);
   const remainingBatch = displayedRails.slice(3);
 
+  const sarRailOffset =
+    activeFilter === 'all'
+      ? (pickedForYou.length > 0 ? 1 : 0) + (becauseYouWatched ? 1 : 0)
+      : 0;
+
   return (
     <div className="min-h-screen bg-transparent">
-      {/* 1. Compact Discovery Hero */}
-      <CinemaMarquee items={trending} />
+      {/* 1. Minimalist Swiss Editorial Hero */}
+      <CinemaMarquee items={resolvedHeroItems} />
 
-      {/* 2. Quick Filter Pills & Surprise Me */}
-      <section className="px-4 sm:px-6 lg:px-10 mt-4 mb-4">
+      {/* 2. Tight Swiss Hairline Filter Bar */}
+      <section className="px-4 sm:px-6 lg:px-10 mt-3 mb-4 py-2.5 border-y border-border swiss-hairline">
         <div className="flex items-center justify-between gap-4 flex-wrap">
           <div
-            className="flex items-center gap-2 overflow-x-auto scrollbar-hide pb-1"
+            className="flex items-center gap-1 overflow-x-auto scrollbar-hide"
             role="tablist"
             aria-label="Filter movies and series"
           >
@@ -262,10 +268,10 @@ export default function DashboardPage() {
                   aria-selected={isSelected}
                   onClick={() => setActiveFilter(option.id)}
                   className={cn(
-                    'px-4 py-2 rounded-full text-sm font-medium whitespace-nowrap transition-colors border',
+                    'px-3 py-1.5 rounded-sm text-xs font-medium whitespace-nowrap transition-colors',
                     isSelected
-                      ? 'bg-primary text-black border-primary font-semibold'
-                      : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10 hover:text-white'
+                      ? 'bg-foreground text-background font-semibold'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted'
                   )}
                 >
                   {option.label}
@@ -277,10 +283,10 @@ export default function DashboardPage() {
           <button
             type="button"
             onClick={handleSurpriseMe}
-            disabled={!trending || trending.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-40 border border-white/15 text-sm font-semibold text-white transition-colors shrink-0"
+            disabled={pickedForYou.length === 0 && (!trending || trending.length === 0)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-sm bg-card hover:border-foreground/50 disabled:opacity-40 border border-border text-xs font-semibold text-foreground transition-colors shrink-0"
           >
-            <Sparkles size={15} className="text-primary" />
+            <Sparkles size={13} className="text-primary" />
             <span>Surprise Me</span>
           </button>
         </div>
@@ -288,12 +294,14 @@ export default function DashboardPage() {
 
       {/* 3. Compact Continue Watching Strip */}
       {activeFilter === 'all' && continueWatching.length > 0 && (
-        <section className="px-4 sm:px-6 lg:px-10 mb-5">
-          <div className="flex items-center gap-2 mb-3">
-            <History size={16} className="text-primary" />
-            <h2 className="text-lg font-bold tracking-tight text-white">Continue Watching</h2>
+        <section className="px-4 sm:px-6 lg:px-10 mb-4">
+          <div className="flex items-center gap-2 mb-2.5">
+            <History size={14} className="text-primary" />
+            <h2 className="text-base sm:text-lg font-bold tracking-[-0.02em] text-foreground">
+              Continue Watching
+            </h2>
           </div>
-          <div className="flex gap-4 overflow-x-auto scrollbar-hide pb-2">
+          <div className="flex gap-3 overflow-x-auto scrollbar-hide pb-1">
             {continueWatching.slice(0, 10).map((item) => {
               const progressPct = Math.max(0, Math.min(100, item.progress || 0));
               const watchUrl = `/watch?id=${item.contentId}&type=${item.type}${item.season ? `&season=${item.season}` : ''}${item.episode ? `&episode=${item.episode}` : ''}`;
@@ -303,36 +311,38 @@ export default function DashboardPage() {
                   key={item.id}
                   type="button"
                   onClick={() => router.push(watchUrl)}
-                  className="group relative w-[240px] sm:w-[270px] shrink-0 text-left rounded-2xl overflow-hidden bg-zinc-900 border border-white/10 hover:border-primary/50 transition-colors"
+                  className="group relative w-[236px] sm:w-[264px] shrink-0 text-left rounded-sm overflow-hidden bg-card border border-border swiss-hairline hover:border-foreground/50 transition-colors"
                 >
-                  <div className="relative aspect-video w-full overflow-hidden">
+                  <div className="relative aspect-video w-full overflow-hidden bg-black">
                     <OptimizedImage
                       src={item.backdrop || item.poster || item.backdrop_path || item.poster_path || ''}
                       alt={item.title}
                       fill
-                      className="object-cover group-hover:scale-105 transition-transform duration-300"
-                      sizes="270px"
+                      className="object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                      sizes="264px"
                     />
-                    <div className="absolute inset-0 bg-linear-to-t from-black/85 via-black/20 to-transparent" />
-                    <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity">
-                      <span className="w-10 h-10 rounded-full bg-white text-black flex items-center justify-center shadow-lg">
-                        <Play size={18} className="fill-black ml-0.5" />
+                    <div className="absolute inset-0 bg-linear-to-t from-black/85 via-black/15 to-transparent" />
+                    <div className="card-play-reveal absolute bottom-2 right-2">
+                      <span className="w-8 h-8 rounded-sm bg-white text-black flex items-center justify-center shadow-md">
+                        <Play size={14} className="fill-black ml-0.5" />
                       </span>
                     </div>
-                    <div className="absolute bottom-2 left-3 right-3">
-                      <p className="text-sm font-semibold text-white truncate">{item.title}</p>
-                      {(item.season || item.episode) && (
-                        <p className="text-xs text-zinc-300">
-                          S{item.season ?? 1} · E{item.episode ?? 1}
-                        </p>
-                      )}
-                    </div>
                   </div>
-                  <div className="h-1 w-full bg-white/10">
+                  <div className="h-[2px] w-full bg-muted">
                     <div
-                      className="h-full bg-primary transition-all"
+                      className="h-full bg-primary transition-[width]"
                       style={{ width: `${progressPct}%` }}
                     />
+                  </div>
+                  <div className="px-2.5 py-2 flex items-baseline justify-between gap-2">
+                    <p className="text-[13px] font-semibold text-foreground truncate">
+                      {item.title}
+                    </p>
+                    {(item.season || item.episode) && (
+                      <span className="text-[11px] text-muted-foreground tabular-nums shrink-0">
+                        S{item.season ?? 1}E{item.episode ?? 1}
+                      </span>
+                    )}
                   </div>
                 </button>
               );
@@ -341,23 +351,54 @@ export default function DashboardPage() {
         </section>
       )}
 
-      {/* 4. Curated Discovery Rails */}
-      <div className="space-y-5 pb-8">
-        {firstBatch.map((config) => (
-          <AtmosphericAsyncRail key={config.id} config={config} />
+      {/* 4. SAR Personalized Rails + Curated Discovery Rails */}
+      <div className="space-y-4 pb-8">
+        {activeFilter === 'all' && pickedForYou.length > 0 && (
+          <AtmosphericRail
+            title="Picked For You"
+            subtitle={subtitle}
+            indexLabel="01"
+            items={pickedForYou}
+            aspectRatio="poster"
+            deferred={false}
+          />
+        )}
+
+        {activeFilter === 'all' && becauseYouWatched && (
+          <AtmosphericRail
+            title={`Because you watched ${becauseYouWatched.seedTitle}`}
+            indexLabel={String(pickedForYou.length > 0 ? 2 : 1).padStart(2, '0')}
+            items={becauseYouWatched.items}
+            aspectRatio="16:9"
+            deferred={false}
+          />
+        )}
+
+        {firstBatch.map((config, idx) => (
+          <AtmosphericAsyncRail
+            key={config.id}
+            config={config}
+            indexLabel={String(sarRailOffset + idx + 1).padStart(2, '0')}
+            deferred={idx >= 2}
+          />
         ))}
 
         {activeFilter === 'all' && <StudioRail />}
 
-        {remainingBatch.map((config) => (
-          <AtmosphericAsyncRail key={config.id} config={config} />
+        {remainingBatch.map((config, idx) => (
+          <AtmosphericAsyncRail
+            key={config.id}
+            config={config}
+            indexLabel={String(sarRailOffset + firstBatch.length + idx + 1).padStart(2, '0')}
+            deferred={true}
+          />
         ))}
       </div>
 
       {/* 5. Progressive Load Sentinel */}
       {visibleCount < filteredRails.length && (
-        <div ref={sentinelRef} className="h-24 w-full flex items-center justify-center">
-          <div className="w-6 h-6 border-2 border-primary/20 border-t-primary rounded-full animate-spin" />
+        <div ref={sentinelRef} className="h-20 w-full flex items-center justify-center">
+          <div className="w-5 h-5 border-2 border-muted border-t-primary rounded-full animate-spin" />
         </div>
       )}
     </div>

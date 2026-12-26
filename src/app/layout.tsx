@@ -141,7 +141,7 @@ export default function RootLayout({
           }}
         />
       </head>
-      <body className="font-outfit selection:bg-primary selection:text-white antialiased text-[hsl(var(--foreground))]">
+      <body className="font-body selection:bg-primary selection:text-white antialiased text-[hsl(var(--foreground))]">
         <script
           dangerouslySetInnerHTML={{
             __html: `

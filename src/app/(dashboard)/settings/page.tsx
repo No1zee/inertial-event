@@ -11,11 +11,18 @@ import {
 import { useActiveProfile, useProfileActions } from '@/lib/stores/localDataStore';
 import { SOURCES } from '@/lib/config/sources';
 import {
+  DEBRID_PROVIDERS,
+  getDebridProviderMeta,
   readDebridConfig,
   writeDebridConfig,
   type DebridConfig,
   type DebridProvider,
 } from '@/hooks/useTorrentSources';
+import {
+  readGorseConfig,
+  writeGorseConfig,
+  type GorseConfig,
+} from '@/lib/recommendations/sarEngine';
 import { Switch } from '@/components/ui/Switch';
 import { Select } from '@/components/ui/Select';
 import {
@@ -29,6 +36,7 @@ import {
   ShieldCheck,
   ChevronDown,
   UserRound,
+  ExternalLink,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -48,14 +56,14 @@ const GENRE_OPTIONS = [
 ];
 
 const THEME_OPTIONS: { id: Theme; name: string; color: string; subtitle: string }[] = [
-  { id: 'Nova', name: 'Nova Stream', color: '#E50914', subtitle: 'Cinematic Dark' },
-  { id: 'ocean', name: 'Oceanic', color: '#0EA5E9', subtitle: 'Deep Blue Calm' },
-  { id: 'cyberpunk', name: 'Cyberpunk', color: '#FF00BB', subtitle: 'Neon Streets' },
+  { id: 'Nova', name: 'Swiss Obsidian', color: '#F01828', subtitle: 'Minimalist Dark' },
+  { id: 'ghost', name: 'Swiss Paper', color: '#F7F7F7', subtitle: 'Minimalist Light' },
   { id: 'oled', name: 'Pure OLED', color: '#FFFFFF', subtitle: 'True Black' },
+  { id: 'titanium', name: 'Titanium', color: '#A9ADB6', subtitle: 'Industrial Steel' },
+  { id: 'ocean', name: 'Oceanic', color: '#0EA5E9', subtitle: 'Deep Blue Calm' },
   { id: 'heritage', name: 'Heritage', color: '#FFB700', subtitle: 'Royal Gold' },
   { id: 'aurora', name: 'Aurora', color: '#00FF80', subtitle: 'Northern Lights' },
-  { id: 'titanium', name: 'Titanium', color: '#A9ADB6', subtitle: 'Industrial Steel' },
-  { id: 'ghost', name: 'Ghost', color: '#F5F5F5', subtitle: 'Light Mode' },
+  { id: 'cyberpunk', name: 'Cyberpunk', color: '#FF00BB', subtitle: 'Neon Streets' },
 ];
 
 export default function SettingsPage() {
@@ -69,14 +77,48 @@ export default function SettingsPage() {
   const [draftToken, setDraftToken] = useState('');
   const [debridSaved, setDebridSaved] = useState(false);
 
+  const [gorseConfig, setGorseConfig] = useState<GorseConfig>({ url: '', apiKey: '' });
+  const [draftGorseUrl, setDraftGorseUrl] = useState('');
+  const [draftGorseKey, setDraftGorseKey] = useState('');
+  const [gorseSaved, setGorseSaved] = useState(false);
+
   useEffect(() => {
     const stored = readDebridConfig();
     setDebridConfig(stored);
     setDraftProvider(stored.provider);
     setDraftToken(stored.token);
+
+    const storedGorse = readGorseConfig();
+    setGorseConfig(storedGorse);
+    setDraftGorseUrl(storedGorse.url);
+    setDraftGorseKey(storedGorse.apiKey);
   }, []);
 
   const hasDebrid = debridConfig.provider !== 'none' && Boolean(debridConfig.token);
+  const hasGorse = Boolean(gorseConfig.url);
+
+  const handleSaveGorse = (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: GorseConfig = {
+      url: draftGorseUrl.trim().replace(/\/+$/, ''),
+      apiKey: draftGorseKey.trim(),
+    };
+    writeGorseConfig(next);
+    setGorseConfig(next);
+    setDraftGorseUrl(next.url);
+    setDraftGorseKey(next.apiKey);
+    setGorseSaved(true);
+    window.setTimeout(() => setGorseSaved(false), 2000);
+  };
+
+  const handleClearGorse = () => {
+    const cleared: GorseConfig = { url: '', apiKey: '' };
+    writeGorseConfig(cleared);
+    setGorseConfig(cleared);
+    setDraftGorseUrl('');
+    setDraftGorseKey('');
+    setGorseSaved(false);
+  };
 
   const selectedGenres =
     activeProfile?.preferences?.genres?.length
@@ -261,13 +303,13 @@ export default function SettingsPage() {
           />
         </div>
 
-        {/* Ad-Free Direct & Debrid Streams */}
+        {/* Torrents First & Debrid Streams */}
         <div className="p-5 rounded-2xl bg-card border border-border space-y-4">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-1">
               <div className="flex items-center gap-2 flex-wrap">
                 <p className="text-sm font-semibold text-foreground">
-                  Ad-Free Direct &amp; Debrid Streams (Optional)
+                  Torrents First &amp; Debrid (Free Tiers Supported)
                 </p>
                 {hasDebrid && (
                   <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[11px] font-semibold">
@@ -277,7 +319,7 @@ export default function SettingsPage() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Automatically plays ad-free P2P streams on Desktop or via your Debrid service on Web, with seamless fallback.
+                Torrents play first automatically (native P2P on Desktop, or via a Debrid service on Web), then fall back seamlessly to streaming servers if unavailable.
               </p>
             </div>
             <Switch checked={preferences.preferTorrents} onChange={actions.setPreferTorrents} />
@@ -294,8 +336,10 @@ export default function SettingsPage() {
                   onChange={(e) => setDraftProvider(e.target.value as DebridProvider)}
                   options={[
                     { value: 'none', label: 'None' },
-                    { value: 'real-debrid', label: 'Real-Debrid' },
-                    { value: 'torbox', label: 'TorBox' },
+                    ...DEBRID_PROVIDERS.map((p) => ({
+                      value: p.id,
+                      label: `${p.label} (${p.badge})`,
+                    })),
                   ]}
                 />
               </div>
@@ -314,14 +358,29 @@ export default function SettingsPage() {
                   disabled={draftProvider === 'none'}
                   onChange={(e) => setDraftToken(e.target.value)}
                   placeholder={
-                    draftProvider === 'none'
-                      ? 'Select a provider to connect'
-                      : `Paste your ${draftProvider === 'torbox' ? 'TorBox' : 'Real-Debrid'} API key`
+                    getDebridProviderMeta(draftProvider)
+                      ? `Paste your ${getDebridProviderMeta(draftProvider)?.label} API key`
+                      : 'Select a provider to connect'
                   }
                   className="w-full h-10 rounded-lg bg-background border border-border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary disabled:opacity-50"
                 />
               </div>
             </div>
+
+            {getDebridProviderMeta(draftProvider) && (
+              <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground flex-wrap">
+                <span>{getDebridProviderMeta(draftProvider)?.hint}</span>
+                <a
+                  href={getDebridProviderMeta(draftProvider)?.keyUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-foreground hover:text-primary underline underline-offset-2 shrink-0"
+                >
+                  <span>Get API key</span>
+                  <ExternalLink size={12} />
+                </a>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-3 flex-wrap">
               <p className="text-[11px] text-muted-foreground">
@@ -557,7 +616,7 @@ export default function SettingsPage() {
               />
             </div>
 
-            <div className="flex items-center justify-between gap-4 p-4 rounded-xl bg-background border border-border">
+            <div className="flex items-center justify-between gap-4 p-4 rounded-sm bg-background border border-border">
               <div>
                 <p className="text-sm font-medium text-foreground">Diagnostics Overlay</p>
                 <p className="text-xs text-muted-foreground">Show engine logs during playback.</p>
@@ -569,11 +628,102 @@ export default function SettingsPage() {
             </div>
           </div>
 
+          {/* Optional External Recommender (Gorse) */}
+          <form
+            onSubmit={handleSaveGorse}
+            className="p-4 rounded-sm bg-background border border-border space-y-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <p className="text-sm font-medium text-foreground">
+                    External Recommender (Gorse)
+                  </p>
+                  {hasGorse && (
+                    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-xs bg-emerald-500/15 text-emerald-500 text-[10px] font-semibold">
+                      <Check size={11} />
+                      Connected
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Built-in SAR recommendations run automatically with zero setup. Optionally connect a self-hosted <code className="text-foreground">gorse-io/gorse</code> server.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="gorse-url"
+                  className="block text-xs font-medium text-muted-foreground mb-1"
+                >
+                  Server URL
+                </label>
+                <input
+                  id="gorse-url"
+                  type="url"
+                  value={draftGorseUrl}
+                  onChange={(e) => setDraftGorseUrl(e.target.value)}
+                  placeholder="https://gorse.example.com"
+                  className="w-full h-9 rounded-sm bg-card border border-border px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="gorse-api-key"
+                  className="block text-xs font-medium text-muted-foreground mb-1"
+                >
+                  API Key (Optional)
+                </label>
+                <input
+                  id="gorse-api-key"
+                  type="password"
+                  value={draftGorseKey}
+                  onChange={(e) => setDraftGorseKey(e.target.value)}
+                  placeholder="Optional key"
+                  className="w-full h-9 rounded-sm bg-card border border-border px-3 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="text-[11px] text-muted-foreground">
+                Stored in this browser&apos;s <code className="text-foreground">localStorage</code> only.
+              </p>
+              <div className="flex items-center gap-2">
+                {hasGorse && (
+                  <button
+                    type="button"
+                    onClick={handleClearGorse}
+                    className="px-3 py-1.5 rounded-sm text-xs font-medium text-red-500 hover:bg-red-500/10 transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-3.5 py-1.5 rounded-sm bg-foreground text-background text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+                >
+                  {gorseSaved ? (
+                    <>
+                      <Check size={12} />
+                      <span>Saved</span>
+                    </>
+                  ) : (
+                    <span>Save</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+
           <div className="pt-2 flex items-center justify-end">
             <button
               type="button"
               onClick={actions.resetAllPreferences}
-              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-lg text-xs font-medium text-muted-foreground hover:text-red-500 hover:bg-red-500/10 transition-colors"
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-sm text-xs font-medium text-muted-foreground hover:text-red-500 hover:bg-red-500/10 transition-colors"
             >
               <RotateCcw size={14} />
               <span>Reset to Defaults</span>

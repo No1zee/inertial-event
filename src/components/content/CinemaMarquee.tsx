@@ -57,15 +57,15 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
 
   if (!isHydrated || !currentItem) {
     return (
-      <div className="w-full px-4 sm:px-6 lg:px-10 pt-4">
-        <div className="relative h-[58vh] min-h-[420px] max-h-[620px] w-full overflow-hidden rounded-3xl bg-zinc-900/80 animate-pulse">
-          <div className="absolute bottom-10 left-6 sm:left-10 lg:left-14 space-y-4 max-w-xl">
-            <div className="h-5 w-40 bg-zinc-800 rounded-full" />
-            <div className="h-12 sm:h-14 w-[280px] sm:w-[460px] bg-zinc-800 rounded-xl" />
-            <div className="h-4 w-[260px] sm:w-[420px] bg-zinc-800 rounded-lg" />
-            <div className="flex gap-3 pt-2">
-              <div className="h-11 w-36 bg-zinc-800 rounded-xl" />
-              <div className="h-11 w-32 bg-zinc-800 rounded-xl" />
+      <div className="w-full px-4 sm:px-6 lg:px-10 pt-3">
+        <div className="relative h-[50vh] min-h-[380px] max-h-[540px] w-full overflow-hidden rounded-sm border border-border bg-card animate-pulse">
+          <div className="absolute bottom-8 left-6 sm:left-10 space-y-3 max-w-xl">
+            <div className="h-3.5 w-48 bg-muted rounded-xs" />
+            <div className="h-10 sm:h-12 w-[260px] sm:w-[440px] bg-muted rounded-xs" />
+            <div className="h-4 w-[240px] sm:w-[380px] bg-muted rounded-xs" />
+            <div className="flex gap-2.5 pt-2">
+              <div className="h-10 w-32 bg-muted rounded-sm" />
+              <div className="h-10 w-24 bg-muted rounded-sm" />
             </div>
           </div>
         </div>
@@ -86,9 +86,9 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
     (currentItem.releaseDate ? String(currentItem.releaseDate).slice(0, 4) : null);
 
   const genres = Array.isArray(currentItem.genres)
-    ? currentItem.genres.slice(0, 3)
+    ? currentItem.genres.slice(0, 2)
     : Array.isArray(currentItem.genre_names)
-      ? currentItem.genre_names.slice(0, 3)
+      ? currentItem.genre_names.slice(0, 2)
       : [];
 
   const inLibrary = isInLibrary(String(currentItem.id));
@@ -123,6 +123,9 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
         poster: currentItem.poster || currentItem.poster_path || '',
         backdrop: currentItem.backdrop || currentItem.backdrop_path || '',
         favorite: false,
+        genres: currentItem.genres || currentItem.genre_names || [],
+        rating: currentItem.rating,
+        year: Number(releaseYear) || undefined,
       });
     }
   };
@@ -142,20 +145,23 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
         ? 'ANIME'
         : 'MOVIE';
 
+  const indexStr = String(safeIndex + 1).padStart(2, '0');
+  const totalStr = String(displayItems.length).padStart(2, '0');
+
   return (
     <section
-      className="relative w-full px-4 sm:px-6 lg:px-10 pt-4 select-none"
+      className="relative w-full px-4 sm:px-6 lg:px-10 pt-3 select-none"
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
     >
-      <div className="relative h-[58vh] min-h-[420px] max-h-[620px] w-full overflow-hidden rounded-3xl border border-white/10 bg-[#050505] group">
+      <div className="relative h-[50vh] min-h-[380px] max-h-[540px] w-full overflow-hidden rounded-sm border border-border swiss-hairline bg-black group">
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={currentItem.id || safeIndex}
-            initial={{ opacity: 0.25 }}
+            initial={{ opacity: 0.3 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0.25 }}
-            transition={{ duration: 0.45, ease: 'easeOut' }}
+            exit={{ opacity: 0.3 }}
+            transition={{ duration: 0.35, ease: 'easeOut' }}
             className="absolute inset-0"
           >
             <OptimizedImage
@@ -165,81 +171,90 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
               className="w-full h-full object-cover object-center"
               priority
             />
-            <div className="absolute inset-0 bg-linear-to-t from-black via-black/45 to-black/10" />
-            <div className="absolute inset-0 bg-linear-to-r from-black/90 via-black/40 to-transparent" />
+            <div className="absolute inset-0 bg-linear-to-t from-black/95 via-black/45 to-black/15" />
+            <div className="absolute inset-0 bg-linear-to-r from-black/90 via-black/45 to-transparent" />
           </motion.div>
         </AnimatePresence>
 
-        {/* Prev / Next Navigation Controls */}
-        {displayItems.length > 1 && (
-          <>
-            <button
-              type="button"
-              onClick={handlePrev}
-              aria-label="Previous featured title"
-              className="hidden sm:flex absolute left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 border border-white/15 text-white items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-            >
-              <ChevronLeft size={20} />
-            </button>
-            <button
-              type="button"
-              onClick={handleNext}
-              aria-label="Next featured title"
-              className="hidden sm:flex absolute right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 rounded-full bg-black/50 hover:bg-black/80 border border-white/15 text-white items-center justify-center opacity-0 group-hover:opacity-100 focus:opacity-100 transition-opacity"
-            >
-              <ChevronRight size={20} />
-            </button>
-          </>
-        )}
-
-        {/* Content Overlay */}
-        <div className="relative z-10 h-full flex flex-col justify-end p-6 sm:p-10 lg:p-14 max-w-3xl">
-          <div className="flex flex-wrap items-center gap-2 mb-3">
-            <span className="px-2.5 py-1 bg-primary text-black text-[11px] font-bold uppercase tracking-wider rounded-md">
-              {typeLabel}
+        {/* Top-left Swiss numeric slide index & metadata bar */}
+        <div className="absolute top-5 left-6 sm:left-10 right-6 sm:right-10 z-20 flex items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] font-medium uppercase tracking-[0.08em] text-white/85 tabular-nums">
+            <span className="font-mono text-white font-semibold">
+              {indexStr} / {totalStr}
             </span>
-
-            {currentItem.rating > 0 && (
-              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-black/60 border border-white/15 text-white text-xs font-semibold">
-                <Star size={12} className="text-yellow-400 fill-yellow-400" />
-                {currentItem.rating.toFixed(1)}
-              </span>
-            )}
-
+            <span className="text-white/35" aria-hidden="true">/</span>
+            <span>{typeLabel}</span>
             {releaseYear && (
-              <span className="px-2.5 py-1 rounded-md bg-black/60 border border-white/15 text-zinc-200 text-xs font-medium">
-                {releaseYear}
-              </span>
+              <>
+                <span className="text-white/35" aria-hidden="true">/</span>
+                <span>{releaseYear}</span>
+              </>
             )}
-
-            {genres.map((genre) => (
-              <span
-                key={genre}
-                className="px-2.5 py-1 rounded-md bg-white/10 text-zinc-200 text-xs font-medium"
-              >
-                {genre}
-              </span>
-            ))}
+            {currentItem.rating > 0 && (
+              <>
+                <span className="text-white/35" aria-hidden="true">/</span>
+                <span className="inline-flex items-center gap-1 text-white">
+                  <Star size={11} className="text-yellow-400 fill-yellow-400" />
+                  {currentItem.rating.toFixed(1)}
+                </span>
+              </>
+            )}
+            {genres.length > 0 && (
+              <>
+                <span className="text-white/35 hidden sm:inline" aria-hidden="true">/</span>
+                <span className="hidden sm:inline text-white/75">{genres.join(' · ')}</span>
+              </>
+            )}
           </div>
 
-          <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight text-white leading-[1.05] mb-3 drop-shadow-sm">
+          {displayItems.length > 1 && (
+            <div className="hidden sm:flex items-center gap-1">
+              <button
+                type="button"
+                onClick={handlePrev}
+                aria-label="Previous featured title"
+                className="w-8 h-8 rounded-sm bg-black/55 hover:bg-black/85 border border-white/20 text-white flex items-center justify-center transition-colors"
+              >
+                <ChevronLeft size={16} />
+              </button>
+              <button
+                type="button"
+                onClick={handleNext}
+                aria-label="Next featured title"
+                className="w-8 h-8 rounded-sm bg-black/55 hover:bg-black/85 border border-white/20 text-white flex items-center justify-center transition-colors"
+              >
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Content Overlay */}
+        <div className="relative z-10 h-full flex flex-col justify-end p-6 sm:p-10 max-w-2xl">
+          {currentItem.editorialReason && (
+            <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-primary mb-2">
+              {currentItem.editorialReason}
+            </p>
+          )}
+
+          <h1 className="text-3xl sm:text-5xl font-bold tracking-[-0.03em] text-white leading-[1.02] mb-2.5">
             {currentItem.title}
           </h1>
 
           {(currentItem.description || currentItem.overview) && (
-            <p className="text-zinc-200/90 text-sm sm:text-base line-clamp-2 max-w-2xl leading-relaxed mb-6">
+            <p className="text-white/80 text-sm sm:text-[15px] line-clamp-2 max-w-xl leading-relaxed mb-5">
               {currentItem.description || currentItem.overview}
             </p>
           )}
 
-          <div className="flex flex-wrap items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Button
               onClick={handlePlay}
               size="lg"
               aria-label={`Play ${currentItem.title}`}
-              className="bg-white hover:bg-zinc-200 text-black font-bold h-11 px-6 rounded-xl flex items-center gap-2 transition-colors"
+              className="bg-white hover:bg-primary text-black hover:text-white font-semibold h-10 px-5 rounded-sm flex items-center gap-2 transition-colors"
             >
-              <Play size={18} className="fill-black text-black" />
+              <Play size={16} className="fill-current" />
               <span>Watch Now</span>
             </Button>
 
@@ -248,10 +263,10 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
               variant="outline"
               size="lg"
               aria-label={`More info about ${currentItem.title}`}
-              className="bg-white/10 hover:bg-white/20 border-white/20 text-white font-semibold h-11 px-5 rounded-xl backdrop-blur-sm flex items-center gap-2 transition-colors"
+              className="bg-black/45 hover:bg-white/15 border-white/30 text-white font-medium h-10 px-4 rounded-sm flex items-center gap-2 transition-colors"
             >
-              <Info size={18} />
-              <span>More Info</span>
+              <Info size={16} />
+              <span>Details</span>
             </Button>
 
             <Button
@@ -260,21 +275,21 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
               size="lg"
               aria-label={inLibrary ? 'Remove from My List' : 'Add to My List'}
               className={cn(
-                'h-11 px-5 rounded-xl border font-semibold backdrop-blur-sm flex items-center gap-2 transition-colors',
+                'h-10 px-4 rounded-sm border font-medium flex items-center gap-2 transition-colors',
                 inLibrary
-                  ? 'bg-primary/20 border-primary/50 text-primary hover:bg-primary/30'
-                  : 'bg-black/40 border-white/20 text-white hover:bg-white/15'
+                  ? 'bg-primary border-primary text-white hover:opacity-90'
+                  : 'bg-black/45 border-white/30 text-white hover:bg-white/15'
               )}
             >
-              {inLibrary ? <Check size={18} /> : <Plus size={18} />}
-              <span>{inLibrary ? 'In My List' : 'My List'}</span>
+              {inLibrary ? <Check size={16} /> : <Plus size={16} />}
+              <span>{inLibrary ? 'In List' : 'My List'}</span>
             </Button>
           </div>
         </div>
 
-        {/* Slide Indicators */}
+        {/* Bottom-right minimalist rule slide indicators */}
         {displayItems.length > 1 && (
-          <div className="absolute bottom-6 right-6 sm:right-10 z-20 flex items-center gap-2">
+          <div className="absolute bottom-6 right-6 sm:right-10 z-20 flex items-center gap-1.5">
             {displayItems.map((item, i) => (
               <button
                 key={item.id || i}
@@ -282,8 +297,8 @@ export function CinemaMarquee({ items = [] }: CinemaMarqueeProps) {
                 onClick={() => setIndex(i)}
                 aria-label={`Show featured title ${i + 1}: ${item.title}`}
                 className={cn(
-                  'h-1.5 rounded-full transition-all duration-300',
-                  i === safeIndex ? 'w-8 bg-primary' : 'w-2 bg-white/40 hover:bg-white/70'
+                  'h-0.5 transition-all duration-300',
+                  i === safeIndex ? 'w-7 bg-primary' : 'w-3 bg-white/40 hover:bg-white/75'
                 )}
               />
             ))}

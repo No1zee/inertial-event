@@ -10,6 +10,9 @@ import { getProviderById, getProviderBySlug } from '@/lib/constants/providers';
 
 interface AtmosphericRailProps {
   title: string;
+  subtitle?: string;
+  indexLabel?: string;
+  deferred?: boolean;
   items?: Content[];
   aspectRatio?: 'portrait' | 'landscape' | 'ultrawide' | '21:9' | '16:9' | 'poster';
   className?: string;
@@ -20,6 +23,9 @@ interface AtmosphericRailProps {
 
 export const AtmosphericRail = React.memo(function AtmosphericRail({
   title,
+  subtitle,
+  indexLabel,
+  deferred = false,
   items,
   railId,
   aspectRatio = 'portrait',
@@ -63,39 +69,57 @@ export const AtmosphericRail = React.memo(function AtmosphericRail({
     switch (aspectRatio) {
       case 'ultrawide':
       case '21:9':
-        return 'w-[300px] sm:w-[360px] md:w-[400px]';
+        return 'w-[290px] sm:w-[345px] md:w-[385px]';
       case 'landscape':
       case '16:9':
-        return 'w-[260px] sm:w-[300px] md:w-[320px]';
+        return 'w-[250px] sm:w-[285px] md:w-[304px]';
       default:
-        return 'w-[150px] sm:w-[175px] md:w-[190px]';
+        return 'w-[146px] sm:w-[168px] md:w-[180px]';
     }
   };
 
   if (!items || items.length === 0) return null;
 
   return (
-    <section className={cn('relative group/rail space-y-2 py-1', className)}>
-      <div className="flex items-center justify-between px-4 sm:px-6 lg:px-10">
-        <div className="flex items-center gap-2.5 min-w-0">
+    <section
+      className={cn(
+        'relative group/rail space-y-2.5 pt-3 pb-1 border-t border-border swiss-hairline',
+        deferred && 'rail-deferred',
+        className
+      )}
+    >
+      <div className="flex items-baseline justify-between gap-4 px-4 sm:px-6 lg:px-10">
+        <div className="flex items-baseline gap-2.5 min-w-0">
+          {indexLabel && (
+            <span className="text-[11px] font-mono text-muted-foreground tabular-nums shrink-0">
+              {indexLabel}
+            </span>
+          )}
           {provider && (
             <span
-              className="w-1 h-5 rounded-full shrink-0"
+              className="w-1.5 h-3.5 rounded-[1px] shrink-0 self-center"
               style={{ backgroundColor: provider.color }}
             />
           )}
-          <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white truncate">
-            {title}
-          </h2>
+          <div className="flex items-baseline gap-2.5 min-w-0 flex-wrap">
+            <h2 className="text-base sm:text-lg font-bold tracking-[-0.02em] text-foreground truncate">
+              {title}
+            </h2>
+            {subtitle && (
+              <span className="text-xs text-muted-foreground truncate hidden sm:inline">
+                {subtitle}
+              </span>
+            )}
+          </div>
         </div>
 
         {railId && (
           <Link
             href={`/browse/view-all?id=${railId}&title=${encodeURIComponent(title)}`}
-            className="inline-flex items-center gap-1 text-xs font-semibold text-zinc-400 hover:text-white transition-colors shrink-0 px-3 py-1.5 rounded-full hover:bg-white/5"
+            className="inline-flex items-center gap-0.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors shrink-0 whitespace-nowrap"
             aria-label={`View all ${title}`}
           >
-            <span>See all</span>
+            <span>All</span>
             <ChevronRight size={14} />
           </Link>
         )}
@@ -108,11 +132,11 @@ export const AtmosphericRail = React.memo(function AtmosphericRail({
           disabled={!canScrollLeft}
           aria-label={`Scroll ${title} left`}
           className={cn(
-            'hidden sm:flex absolute left-2 top-1/2 -translate-y-1/2 z-20 h-10 w-10 rounded-full bg-black/75 border border-white/15 items-center justify-center text-white hover:bg-black transition-opacity shadow-lg',
+            'hidden sm:flex absolute left-3 top-[38%] -translate-y-1/2 z-20 h-9 w-9 rounded-sm bg-background/90 border border-border items-center justify-center text-foreground hover:border-foreground/50 transition-opacity shadow-sm',
             !canScrollLeft && 'opacity-0 pointer-events-none'
           )}
         >
-          <ChevronLeft size={20} />
+          <ChevronLeft size={18} />
         </button>
 
         <button
@@ -121,17 +145,17 @@ export const AtmosphericRail = React.memo(function AtmosphericRail({
           disabled={!canScrollRight}
           aria-label={`Scroll ${title} right`}
           className={cn(
-            'hidden sm:flex absolute right-2 top-1/2 -translate-y-1/2 z-20 h-10 w-10 rounded-full bg-black/75 border border-white/15 items-center justify-center text-white hover:bg-black transition-opacity shadow-lg',
+            'hidden sm:flex absolute right-3 top-[38%] -translate-y-1/2 z-20 h-9 w-9 rounded-sm bg-background/90 border border-border items-center justify-center text-foreground hover:border-foreground/50 transition-opacity shadow-sm',
             !canScrollRight && 'opacity-0 pointer-events-none'
           )}
         >
-          <ChevronRight size={20} />
+          <ChevronRight size={18} />
         </button>
 
         <div
           ref={scrollContainerRef}
           onScroll={checkScroll}
-          className="flex gap-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory px-4 sm:px-6 lg:px-10 pb-2"
+          className="flex gap-3 overflow-x-auto scrollbar-hide snap-x snap-mandatory px-4 sm:px-6 lg:px-10 pb-1"
         >
           {items.map((item) => (
             <div key={`${item.type}-${item.id}`} className={cn('snap-start shrink-0', getCardWidth())}>

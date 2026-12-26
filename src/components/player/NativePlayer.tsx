@@ -44,6 +44,7 @@ interface NativePlayerProps {
   initialTime?: number;
   tmdbId?: string;
   cast?: { id: number; name: string; character: string; profile_path: string | null }[];
+  genres?: string[];
   provider?: string;
   visualBoost?: boolean;
 }
@@ -69,6 +70,7 @@ export default function NativePlayer({
   initialTime = 0,
   tmdbId: _tmdbId,
   cast = [],
+  genres = [],
   visualBoost = false,
 }: NativePlayerProps) {
   const playerRef = useRef<MediaPlayerInstance>(null);
@@ -100,6 +102,33 @@ export default function NativePlayer({
   const lastStartedMagnetRef = useRef<string | null>(null);
   const canPlayRef = useRef<boolean>(false);
   const failoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const fatalReportedForSrcRef = useRef<string | null>(null);
+  const onFatalErrorRef = useRef(_onFatalError);
+  const stopTorrentRef = useRef(stopTorrent);
+
+  useEffect(() => {
+    onFatalErrorRef.current = _onFatalError;
+  }, [_onFatalError]);
+
+  useEffect(() => {
+    stopTorrentRef.current = stopTorrent;
+  }, [stopTorrent]);
+
+  const reportFatalOnce = React.useCallback(
+    (err: unknown) => {
+      if (fatalReportedForSrcRef.current === src) return;
+      fatalReportedForSrcRef.current = src;
+      if (failoverTimeoutRef.current) {
+        clearTimeout(failoverTimeoutRef.current);
+        failoverTimeoutRef.current = null;
+      }
+      if (typeof stopTorrentRef.current === 'function') {
+        void stopTorrentRef.current();
+      }
+      onFatalErrorRef.current?.(err);
+    },
+    [src]
+  );
 
   // Cinematic Startup Timer
   useEffect(() => {
@@ -153,6 +182,9 @@ export default function NativePlayer({
 
   useEffect(() => {
     let isMounted = true;
+    let handshakeTimer: NodeJS.Timeout | null = null;
+    canPlayRef.current = false;
+    fatalReportedForSrcRef.current = null;
     
     if (src.startsWith('magnet:')) {
       if (lastStartedMagnetRef.current === src && !torrentError) {
@@ -184,7 +216,18 @@ export default function NativePlayer({
             console.warn('[NativePlayer] Metadata fetch failed:', err);
           });
 
-          const streamUrl = await enginePromise;
+          const timeoutPromise = new Promise<never>((_, reject) => {
+            handshakeTimer = setTimeout(() => {
+              reject(new Error('Torrent handshake timed out'));
+            }, 12000);
+          });
+
+          const streamUrl = await Promise.race([enginePromise, timeoutPromise]);
+
+          if (handshakeTimer) {
+            clearTimeout(handshakeTimer);
+            handshakeTimer = null;
+          }
 
           if (isMounted && lastStartedMagnetRef.current === src) {
             if (streamUrl) {
@@ -197,19 +240,25 @@ export default function NativePlayer({
             } else {
               setIsTorrentStarting(false);
               aegisShield.setMonitoringEnabled(true);
-              if (_onFatalError) _onFatalError(new Error('Torrent stream failed to initialize'));
+              reportFatalOnce(new Error('Torrent stream failed to initialize'));
             }
           }
         } catch (err) {
+          if (handshakeTimer) {
+            clearTimeout(handshakeTimer);
+            handshakeTimer = null;
+          }
           if (isMounted) {
             setIsTorrentStarting(false);
-            if (_onFatalError) _onFatalError(err);
+            aegisShield.setMonitoringEnabled(true);
+            reportFatalOnce(err);
           }
         }
       };
 
       fetchAndStart();
     } else {
+      setIsTorrentStarting(false);
       setActualSrc(src);
       lastStartedMagnetRef.current = null;
       aegisShield.setMonitoringEnabled(true);
@@ -217,11 +266,40 @@ export default function NativePlayer({
     
     return () => {
       isMounted = false;
+      if (handshakeTimer) {
+        clearTimeout(handshakeTimer);
+      }
       if (typeof stopTorrent === 'function') {
         stopTorrent();
       }
     };
-  }, [src, startTorrent, getMetadata, stopTorrent, selectedFileIndex, selectedAudioTrackIndex, _tmdbId, season, episode, bufferStrategy]);
+  }, [src, startTorrent, getMetadata, stopTorrent, selectedFileIndex, selectedAudioTrackIndex, _tmdbId, season, episode, bufferStrategy, reportFatalOnce]);
+
+  // 12s startup watchdog for resolved native streams (P2P HTTP bridge or Debrid HTTPS URL)
+  useEffect(() => {
+    if (failoverTimeoutRef.current) {
+      clearTimeout(failoverTimeoutRef.current);
+      failoverTimeoutRef.current = null;
+    }
+
+    if (!actualSrc || isTorrentStarting || canPlayRef.current) {
+      return;
+    }
+
+    failoverTimeoutRef.current = setTimeout(() => {
+      if (!canPlayRef.current) {
+        console.warn('[NovaStream] Native stream startup timeout. Triggering failover...');
+        reportFatalOnce(new Error('Native stream startup timeout'));
+      }
+    }, 12000);
+
+    return () => {
+      if (failoverTimeoutRef.current) {
+        clearTimeout(failoverTimeoutRef.current);
+        failoverTimeoutRef.current = null;
+      }
+    };
+  }, [actualSrc, isTorrentStarting, reportFatalOnce]);
 
   useEffect(() => {
     if (!isTorrentStarting) {
@@ -266,8 +344,9 @@ export default function NativePlayer({
       duration: duration || 100,
       season: type !== 'movie' ? Number(season) : undefined,
       episode: type !== 'movie' ? Number(episode) : undefined,
+      genres,
     });
-  }, [contentId, type, title, poster, season, episode, addToWatchHistory]);
+  }, [contentId, type, title, poster, season, episode, genres, addToWatchHistory]);
 
   return (
     <div
@@ -303,19 +382,11 @@ export default function NativePlayer({
         }}
         onLoadStart={() => {
           canPlayRef.current = false;
-          // Set a 30s failover timeout for unresponsive streams
-          if (failoverTimeoutRef.current) clearTimeout(failoverTimeoutRef.current);
-          failoverTimeoutRef.current = setTimeout(() => {
-            if (!canPlayRef.current && onToggleSource) {
-              console.warn('[NovaStream] Stream load timeout. Triggering failover...');
-              onToggleSource();
-            }
-          }, 30000);
         }}
         onError={(event: any) => {
           if (isTorrentStarting) return;
           aegisShield.triggerCriticalFailover();
-          if (_onFatalError) _onFatalError(event);
+          reportFatalOnce(event);
         }}
       >
         <MediaProvider>
@@ -338,7 +409,8 @@ export default function NativePlayer({
             poster: poster || '', 
             backdrop: poster || '', 
             type: type as any,
-            favorite: false
+            favorite: false,
+            genres,
           })}
           onNext={onNext}
           onPrev={onPrev}

@@ -1,77 +1,73 @@
 @import "tailwindcss";
 
 :root {
-  /* --- Institutional Token System: NovaStream Edition --- */
-  
-  /* Surfaces & Backgrounds (Cinematic Deep Edition) */
-  --background: 240 10% 3.9%;    /* OLED Black foundation */
-  --background-rgb: 10, 10, 12;
-  --surface-deep: 240 10% 2%;    /* Absolute depth */
-  --surface-elevated: 240 10% 10%; /* Subtle elevation */
-  
-  /* Brand Constants (NovaStream Identity) --- */
-  --brand-primary: 346 84% 50%;  /* Cinematic Crimson */
-  --brand-primary-rgb: 235, 20, 71;
-  --brand-accent: 217 91% 60%;   /* Royal Blue Accent */
-  --brand-accent-rgb: 60, 130, 246;
+  color-scheme: dark;
+  /* --- Institutional Token System: Swiss Obsidian Edition --- */
+
+  /* Surfaces & Backgrounds */
+  --background: 0 0% 4%;           /* #0A0A0A Matte Obsidian */
+  --background-rgb: 10, 10, 10;
+  --card: 0 0% 7%;                 /* #121212 Elevated Surface */
+  --card-foreground: 0 0% 96%;
+  --surface-deep: 0 0% 5%;
+  --surface-elevated: 0 0% 10%;
+
+  /* Brand Constants (Swiss International Red) --- */
+  --brand-primary: 356 89% 52%;    /* #F01828 */
+  --brand-primary-rgb: 240, 24, 40;
+  --brand-accent: 0 0% 96%;
+  --brand-accent-rgb: 245, 245, 245;
   --brand-gold: 43 100% 50%;
   --brand-gold-rgb: 255, 191, 0;
-  
-  /* --- Thematic Signature Tokens (v2 Expansion) --- */
-  --font-display-active: var(--font-outfit);
+
+  /* --- Typography & Shape Tokens --- */
+  --font-display-active: var(--font-inter);
   --font-body-active: var(--font-inter);
-  --font-heading-active: var(--font-outfit);
-  --radius-theme: 1rem;
-  --glass-blur: 24px;
-  --glass-opacity: 0.1;
+  --font-heading-active: var(--font-inter);
+  --radius-theme: 0.25rem;
+  --glass-blur: 16px;
+  --glass-opacity: 0.08;
   --texture-url: url('/noise.svg');
-  --texture-opacity: 0.03;
+  --texture-opacity: 0;
   --texture-mix: screen;
   --hero-font-style: normal;
-  --hero-letter-spacing: -0.04em;
-  
-  /* --- Atmospheric Aura System (Living Background) --- */
-  --aura-1: 346 84% 50%;       /* Cinematic Crimson */
-  --aura-2: 260 60% 45%;       /* Deep Violet wash */
-  --aura-3: 220 70% 35%;       /* Midnight Blue accent */
-  --aura-intensity: 2;
+  --hero-letter-spacing: -0.03em;
+
+  /* --- Atmospheric Aura System (kept flat in Swiss mode) --- */
+  --aura-1: 356 89% 52%;
+  --aura-2: 0 0% 12%;
+  --aura-3: 0 0% 8%;
+  --aura-intensity: 0;
   --aura-blur-radius: 180px;
   --aura-animation-speed: 1;
-  
-  /* Institutional Texture Architecture */
-  --texture-url: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noiseFilter'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noiseFilter)'/%3E%3C/svg%3E");
-  --texture-opacity: 0.04;
-  --texture-mix: overlay;
-  
-  /* Functional Palette (Institutional Purity) */
-  --foreground: 0 0% 98%;      /* High-contrast white */
+
+  /* Functional Palette */
+  --foreground: 0 0% 96%;          /* Crisp Off-White */
   --primary: var(--brand-primary);
   --primary-rgb: var(--brand-primary-rgb);
   --primary-foreground: 0 0% 100%;
-  
-  --secondary: 240 4.8% 15.9%;
-  --secondary-foreground: 0 0% 98%;
-  
-  --muted: 240 3.7% 15.9%;
-  --muted-foreground: 240 5% 64.9%;
-  
+
+  --secondary: 0 0% 12%;
+  --secondary-foreground: 0 0% 96%;
+
+  --muted: 0 0% 11%;
+  --muted-foreground: 0 0% 62%;    /* > 5.5:1 contrast on #0A0A0A */
+
   --accent: var(--brand-accent);
-  --accent-foreground: 0 0% 98%;
-  
-  --border: 240 3.7% 15.9%;
-  --input: 240 3.7% 15.9%;
+  --accent-foreground: 0 0% 6%;
+
+  --border: 0 0% 17%;              /* Crisp 1px Swiss hairline */
+  --input: 0 0% 17%;
   --ring: var(--brand-primary);
 
-  /* Cinematic Scrims & Glass (Obsidian Edition) */
-  --glass-border: hsla(0, 0%, 100%, 0.05);
-  --glass-highlight: hsla(0, 0%, 100%, 0.1);
-  
-  /* Master Shadow Heuristics (Cinematic Depth) */
-  --shadow-cinematic: 0 25px 50px -12px rgba(var(--brand-primary-rgb), var(--glow-opacity));
-  
-  /* Institutional Ghost Strokes (Cinematic) */
-  --ghost-stroke: hsla(346, 84%, 50%, 0.1);
-  --glow-opacity: 0.15;
+  /* Scrims & Glass */
+  --glass-border: hsla(0, 0%, 100%, 0.1);
+  --glass-highlight: hsla(0, 0%, 100%, 0.12);
+
+  --shadow-cinematic: 0 20px 40px -16px rgba(0, 0, 0, 0.55);
+
+  --ghost-stroke: hsla(356, 89%, 52%, 0.12);
+  --glow-opacity: 0.08;
 }
 
 @keyframes shimmer {
@@ -90,6 +86,8 @@
   --color-primary-foreground: hsl(var(--primary-foreground));
   --color-secondary: hsl(var(--secondary));
   --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
   --color-accent: hsl(var(--accent));
   --color-accent-foreground: hsl(var(--accent-foreground));
   --color-muted: hsl(var(--muted));
@@ -141,7 +139,7 @@ body {
   font-family: var(--font-body-active);
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   -webkit-font-smoothing: antialiased;
-  @apply transition-all duration-700 ease-in-out;
+  transition: background-color 180ms ease, color 180ms ease;
 }
 
 /* Typography Guards */
@@ -406,41 +404,43 @@ media-provider,
 }
 
 .theme-ghost {
-  --background: 0 0% 99%;        /* Near Absolute White */
-  --background-rgb: 252, 252, 252;
-  --surface-deep: 0 0% 96%;
+  color-scheme: light;
+  --background: 0 0% 97%;          /* #F7F7F7 Swiss Paper */
+  --background-rgb: 247, 247, 247;
+  --card: 0 0% 100%;               /* #FFFFFF Crisp Card */
+  --card-foreground: 0 0% 6%;
+  --surface-deep: 0 0% 94%;
   --surface-elevated: 0 0% 100%;
-  --foreground: 240 10% 4%;      /* Deep Charcoal for contrast */
-  --brand-primary: 240 10% 4%;    /* Black acts as primary on white */
-  --brand-primary-rgb: 9, 9, 11;
-  --brand-accent: 260 80% 60%;   /* Ethereal Violet Accent */
-  --brand-accent-rgb: 147, 51, 234;
-  --brand-gradient-start: hsl(260, 80%, 60%);
-  --brand-gradient-end: hsl(316, 70%, 50%);
-  --ring: var(--brand-accent);
-  
-  --font-display-active: var(--font-outfit);
-  --font-heading-active: var(--font-outfit);
-  --radius-theme: 1.5rem;        /* Softer corners for Ghost */
-  --muted: 240 5% 94%;
-  --muted-foreground: 240 5% 45%;
-  --border: 240 5% 90%;
-  --input: 240 5% 90%;
-  
-  --glass-opacity: 0.4;
-  --glass-border: hsla(0, 0%, 100%, 0.8);
-  --glass-highlight: hsla(0, 0%, 100%, 0.5);
-  
-  --aura-1: 262 83% 94%;        /* Ethereal Lavender */
-  --aura-2: 199 89% 94%;        /* Ethereal Sky */
-  --aura-3: 316 70% 94%;        /* Ethereal Rose */
-  --aura-intensity: 1.4;
+  --foreground: 0 0% 6%;           /* #0F0F0F Carbon Ink */
+  --brand-primary: 356 89% 46%;    /* #DF1020 Swiss Red */
+  --brand-primary-rgb: 223, 16, 32;
+  --brand-accent: 0 0% 10%;
+  --brand-accent-rgb: 26, 26, 26;
+  --primary-foreground: 0 0% 100%;
+  --ring: var(--brand-primary);
+
+  --font-display-active: var(--font-inter);
+  --font-heading-active: var(--font-inter);
+  --radius-theme: 0.25rem;
+  --muted: 0 0% 92%;
+  --muted-foreground: 0 0% 38%;    /* > 6:1 contrast on #F7F7F7 */
+  --border: 0 0% 85%;
+  --input: 0 0% 85%;
+
+  --glass-opacity: 0.65;
+  --glass-border: hsla(0, 0%, 0%, 0.12);
+  --glass-highlight: hsla(0, 0%, 100%, 0.8);
+
+  --aura-1: 0 0% 97%;
+  --aura-2: 0 0% 97%;
+  --aura-3: 0 0% 97%;
+  --aura-intensity: 0;
   --aura-blur-radius: 180px;
   --aura-animation-speed: 2.5;
-  --glass-blur: 45px;
+  --glass-blur: 16px;
   --glow-opacity: 0.03;
-  --shadow-cinematic: 0 25px 60px -15px rgba(0, 0, 0, 0.05);
-  --ghost-stroke: hsla(260, 80%, 60%, 0.08); /* Tinted stroke */
+  --shadow-cinematic: 0 12px 30px -15px rgba(0, 0, 0, 0.08);
+  --ghost-stroke: hsla(356, 89%, 46%, 0.12);
 }
 
 .theme-Mai {
@@ -1068,6 +1068,37 @@ html, body {
   font-style: var(--hero-font-style, normal);
   letter-spacing: var(--hero-letter-spacing, -0.04em);
   transition: all 0.8s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+/* --- Swiss System & Modern Web Guidance Utilities --- */
+.rail-deferred {
+  content-visibility: auto;
+  contain-intrinsic-size: auto none auto 310px;
+}
+
+:where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid hsl(var(--foreground));
+  outline-offset: 2px;
+}
+
+.card-play-reveal {
+  opacity: 0;
+  transition: opacity 150ms ease-out;
+}
+.group:hover .card-play-reveal,
+.group:focus-within .card-play-reveal {
+  opacity: 1;
+}
+@media (hover: none) {
+  .card-play-reveal {
+    opacity: 1;
+  }
+}
+
+@media (forced-colors: active) {
+  .swiss-hairline {
+    border-color: CanvasText;
+  }
 }
 
 

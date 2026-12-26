@@ -15,8 +15,11 @@ import { useLocalDataStore, useLibraryActions } from '@/lib/stores/localDataStor
 import { useUIStore } from '@/lib/stores/uiStore';
 import { shallow } from 'zustand/shallow';
 import { useHydrated } from '@/lib/hooks/useHydrated';
-
-import { usePlayerPreferences } from '@/lib/stores/preferencesStore';
+import {
+  buildUserTasteProfile,
+  rankCandidatesSAR,
+} from '@/lib/recommendations/sarEngine';
+import { usePreferencesStore } from '@/lib/stores/preferencesStore';
 
 interface TMDBEpisode {
   id: number;
@@ -74,7 +77,9 @@ export default function ContentModal() {
   const states = useLocalDataStore(state => state.contentState);
   const getResumeData = useLocalDataStore(state => state.getResumeData);
   const watchHistory = useLocalDataStore(state => state.watchHistory);
-  const { audioLanguage } = usePlayerPreferences();
+  const library = useLocalDataStore(state => state.library);
+  const preferredGenres = usePreferencesStore(state => state.preferredGenres);
+  const preferredVibes = usePreferencesStore(state => state.preferredVibes);
 
   // Source preloading removed from hover — was causing spurious backend requests.
   // Sources are loaded by VidlinkPlayer/useSourceState when playback begins.
@@ -109,13 +114,35 @@ export default function ContentModal() {
           }
         });
 
-        contentApi.getRecommendations(content.id, apiType as 'movie' | 'tv').then(setRecommendations);
+        contentApi.getRecommendations(content.id, apiType as 'movie' | 'tv').then(items => {
+          const profile = buildUserTasteProfile({
+            watchHistory,
+            library,
+            preferredGenres,
+            preferredVibes,
+          });
+          const ranked = rankCandidatesSAR(
+            items.map((item, rank) => ({
+              item,
+              seed: {
+                contentId: String(content.id).replace(/^(tmdb_|tv_|movie_|series_)/, ''),
+                type: apiType as 'movie' | 'tv',
+                title: content.title,
+                weight: 2.0,
+              },
+              rank,
+            })),
+            profile,
+            { limit: 12, excludeIds: new Set([String(content.id)]) }
+          );
+          setRecommendations(ranked.length > 0 ? ranked : items.slice(0, 12));
+        });
       } else {
         setDetailedContent(content);
         setRecommendations([]);
       }
     }
-  }, [isHydrated, isOpen, content, states]);
+  }, [isHydrated, isOpen, content, states, watchHistory, library, preferredGenres, preferredVibes]);
 
   // Episodes fetch
   useEffect(() => {
@@ -184,6 +211,7 @@ export default function ContentModal() {
     if (inLibrary) {
       removeFromLibrary(String(content.id));
     } else {
+      const yearNum = parseInt(String(content.year || content.releaseDate?.substring(0, 4) || ''), 10);
       addToLibrary({
         contentId: String(content.id),
         type: content.type || 'movie',
@@ -191,51 +219,57 @@ export default function ContentModal() {
         poster: content.poster ?? undefined,
         backdrop: content.backdrop ?? undefined,
         favorite: false,
+        genres: detailedContent?.genres || content.genres || content.genre_names || [],
+        rating: detailedContent?.rating || content.rating,
+        year: Number.isFinite(yearNum) ? yearNum : undefined,
       });
     }
-  }, [inLibrary, content, removeFromLibrary, addToLibrary]);
+  }, [inLibrary, content, detailedContent, removeFromLibrary, addToLibrary]);
 
   if (!isHydrated || !content) return null;
 
   return (
     <Transition show={isOpen} as={Fragment}>
       <Dialog onClose={closeModal} className="relative z-[1150]">
-        {/* Backdrop with darker tint and blur */}
+        {/* Backdrop */}
         <Transition.Child
           as={Fragment}
-          enter="ease-out duration-300"
+          enter="ease-out duration-200"
           enterFrom="opacity-0"
           enterTo="opacity-100"
-          leave="ease-in duration-200"
+          leave="ease-in duration-150"
           leaveFrom="opacity-100"
           leaveTo="opacity-0"
         >
-          <div className="fixed inset-0 bg-black/90 backdrop-blur-md" aria-hidden="true" />
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm" aria-hidden="true" />
         </Transition.Child>
 
-        <div className="fixed inset-0 overflow-y-auto w-screen p-0 sm:p-4 md:p-12 lg:p-20 flex items-start justify-center pt-8">
+        <div className="fixed inset-0 overflow-y-auto w-screen p-0 sm:p-6 md:p-10 flex items-start justify-center pt-6">
           <Transition.Child
             as={Fragment}
-            enter="ease-out duration-400"
-            enterFrom="opacity-0 translate-y-24 scale-[0.9]"
+            enter="ease-out duration-250"
+            enterFrom="opacity-0 translate-y-6 scale-[0.98]"
             enterTo="opacity-100 translate-y-0 scale-100"
-            leave="ease-in duration-300"
+            leave="ease-in duration-150"
             leaveFrom="opacity-100 translate-y-0 scale-100"
-            leaveTo="opacity-0 translate-y-24 scale-[0.9]"
+            leaveTo="opacity-0 translate-y-6 scale-[0.98]"
           >
-            <Dialog.Panel data-testid="content-modal" className="w-full max-w-6xl bg-[#0a0a0a] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-[0_0_50px_rgba(0,0,0,0.5)] ring-1 ring-white/10 relative">
+            <Dialog.Panel
+              data-testid="content-modal"
+              className="w-full max-w-5xl bg-background text-foreground rounded-sm overflow-hidden shadow-2xl border border-border swiss-hairline relative"
+            >
               {/* Close Button */}
               <button
                 onClick={closeModal}
                 title="Close modal"
                 aria-label="Close modal"
-                className="absolute top-6 right-6 z-[60] p-2.5 bg-zinc-900/80 hover:bg-zinc-800 rounded-full text-white/70 hover:text-white transition-all ring-1 ring-white/10"
+                className="absolute top-4 right-4 z-[60] w-9 h-9 flex items-center justify-center bg-black/70 hover:bg-black rounded-sm text-white border border-white/20 transition-colors"
               >
-                <X size={20} />
+                <X size={18} />
               </button>
 
               {/* Hero Image Section */}
-              <div className="relative aspect-21/9 w-full">
+              <div className="relative aspect-21/9 w-full bg-black">
                 <OptimizedImage
                   src={content.backdrop || content.poster || content.backdrop_path || content.poster_path}
                   alt={content.title}
@@ -244,21 +278,27 @@ export default function ContentModal() {
                   priority
                 />
 
-                <div className="absolute inset-0 bg-linear-to-t from-[#0a0a0a] via-[#0a0a0a]/20 to-transparent pointer-events-none" />
+                <div className="absolute inset-0 bg-linear-to-t from-black/95 via-black/35 to-transparent pointer-events-none" />
 
-                <div className="absolute bottom-0 left-0 p-6 sm:p-10 w-full z-30 space-y-5">
-                  <h2 className="text-2xl sm:text-4xl font-black tracking-tight text-white">
+                <div className="absolute bottom-0 left-0 p-6 sm:p-8 w-full z-30 space-y-3">
+                  {content.editorialReason && (
+                    <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-primary">
+                      {content.editorialReason}
+                    </p>
+                  )}
+
+                  <h2 className="text-2xl sm:text-4xl font-bold tracking-[-0.03em] text-white leading-tight">
                     {content.title}
                   </h2>
 
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5 pt-1">
                     <Button
                       size="lg"
                       onClick={handlePlay}
                       state={isNavigating ? 'loading' : 'default'}
-                      className="bg-white text-black hover:bg-zinc-200 font-bold px-8 h-12 text-base rounded-xl shadow-2xl transition-all"
+                      className="bg-white hover:bg-primary text-black hover:text-white font-semibold px-6 h-10 text-sm rounded-sm transition-colors"
                     >
-                      {!isNavigating && <Play size={20} fill="currentColor" className="mr-2" />}
+                      {!isNavigating && <Play size={16} fill="currentColor" className="mr-2" />}
                       {resumeData
                         ? resumeData.completed
                           ? `Watch S${resumeData.season ?? 1} E${(resumeData.episode ?? 1) + 1}`
@@ -278,7 +318,7 @@ export default function ContentModal() {
                           }
                           closeModal();
                         }}
-                        className="h-12 px-6 flex items-center justify-center rounded-xl border border-white/20 text-white/80 hover:text-white hover:bg-white/10 transition-all bg-black/30 backdrop-blur-md font-semibold text-sm"
+                        className="h-10 px-4 flex items-center justify-center rounded-sm border border-white/30 text-white hover:bg-white/15 transition-colors bg-black/45 font-medium text-sm"
                       >
                         Restart
                       </button>
@@ -287,41 +327,44 @@ export default function ContentModal() {
                     <button
                       onClick={toggleWatchlist}
                       aria-label={inLibrary ? 'Remove from My List' : 'Add to My List'}
-                      className="w-12 h-12 flex items-center justify-center rounded-full border border-white/20 text-white hover:bg-white/10 transition-all bg-black/40 backdrop-blur-md"
+                      className={cn(
+                        'w-10 h-10 flex items-center justify-center rounded-sm border transition-colors',
+                        inLibrary
+                          ? 'bg-primary border-primary text-white'
+                          : 'border-white/30 text-white hover:bg-white/15 bg-black/45'
+                      )}
                     >
-                      {inLibrary ? <Check size={22} /> : <Plus size={22} />}
+                      {inLibrary ? <Check size={18} /> : <Plus size={18} />}
                     </button>
                   </div>
                 </div>
               </div>
 
               {/* Tab Switcher */}
-              <div className="px-8 sm:px-14 border-b border-white/5 flex gap-8">
+              <div className="px-6 sm:px-8 border-b border-border swiss-hairline flex gap-6 bg-card">
                 <button
                   onClick={() => setActiveTab('overview')}
                   className={cn(
-                    'py-6 text-sm font-black uppercase tracking-[0.2em] transition-all relative',
-                    activeTab === 'overview' ? 'text-white' : 'text-white/40 hover:text-white/60'
+                    'py-3.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors relative border-b-2',
+                    activeTab === 'overview'
+                      ? 'text-foreground border-primary'
+                      : 'text-muted-foreground border-transparent hover:text-foreground'
                   )}
                 >
                   Overview
-                  {activeTab === 'overview' && (
-                    <motion.div layoutId="modal-tab" className="absolute bottom-0 left-0 right-0 h-1 bg-primary" />
-                  )}
                 </button>
 
                 {content.heritage && (
                   <button
                     onClick={() => setActiveTab('documentation')}
                     className={cn(
-                      'py-6 text-sm font-black uppercase tracking-[0.2em] transition-all relative',
-                      activeTab === 'documentation' ? 'text-amber-500' : 'text-white/40 hover:text-white/60'
+                      'py-3.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors relative border-b-2',
+                      activeTab === 'documentation'
+                        ? 'text-foreground border-primary'
+                        : 'text-muted-foreground border-transparent hover:text-foreground'
                     )}
                   >
                     Details
-                    {activeTab === 'documentation' && (
-                      <motion.div layoutId="modal-tab" className="absolute bottom-0 left-0 right-0 h-1 bg-amber-500" />
-                    )}
                   </button>
                 )}
 
@@ -329,80 +372,78 @@ export default function ContentModal() {
                   <button
                     onClick={() => setActiveTab('episodes')}
                     className={cn(
-                      'py-6 text-sm font-black uppercase tracking-[0.2em] transition-all relative',
-                      activeTab === 'episodes' ? 'text-white' : 'text-white/40 hover:text-white/60'
+                      'py-3.5 text-xs font-semibold uppercase tracking-[0.08em] transition-colors relative border-b-2',
+                      activeTab === 'episodes'
+                        ? 'text-foreground border-primary'
+                        : 'text-muted-foreground border-transparent hover:text-foreground'
                     )}
                   >
                     Episodes
-                    {activeTab === 'episodes' && (
-                      <motion.div layoutId="modal-tab" className="absolute bottom-0 left-0 right-0 h-1 bg-primary" />
-                    )}
                   </button>
                 )}
               </div>
 
               {/* Content Views */}
-              <div className="px-8 sm:px-14 py-12">
+              <div className="px-6 sm:px-8 py-8">
                 {activeTab === 'overview' && (
-                  <div className="grid grid-cols-1 lg:grid-cols-4 gap-12 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                    <div className="lg:col-span-3 space-y-10">
-                      <div className="flex flex-wrap items-center gap-4 text-zinc-400 font-medium">
-                        <div className="flex items-center gap-1.5 px-2.5 py-1 bg-yellow-500/10 border border-yellow-500/20 rounded-md text-yellow-400 font-bold text-xs tabular-nums">
-                          <Star size={13} fill="currentColor" />
+                  <div className="grid grid-cols-1 lg:grid-cols-4 gap-8">
+                    <div className="lg:col-span-3 space-y-8">
+                      <div className="flex flex-wrap items-center gap-3 text-muted-foreground text-xs tabular-nums">
+                        <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-card border border-border rounded-xs text-foreground font-semibold">
+                          <Star size={12} className="text-yellow-500 fill-yellow-500" />
                           <span>{content.rating?.toFixed(1) || '0.0'}</span>
                         </div>
-                        
+
                         {(detailedContent?.ratings?.imdb || content.ratings?.imdb) && (
-                          <div className="flex items-center gap-2 px-3 py-1 bg-zinc-900/50 border border-white/10 rounded text-white font-black text-[10px] tracking-widest uppercase">
-                            <span className="text-zinc-500">IMDb</span>
-                            <span className="text-amber-500">{detailedContent?.ratings?.imdb?.score || content.ratings?.imdb?.score}</span>
+                          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-card border border-border rounded-xs text-foreground font-medium">
+                            <span className="text-muted-foreground">IMDb</span>
+                            <span>{detailedContent?.ratings?.imdb?.score || content.ratings?.imdb?.score}</span>
                           </div>
                         )}
 
                         {(detailedContent?.ratings?.rottenTomatoes || content.ratings?.rottenTomatoes) && (
-                          <div className="flex items-center gap-2 px-3 py-1 bg-zinc-900/50 border border-white/10 rounded text-white font-black text-[10px] tracking-widest uppercase">
-                            <span className="text-zinc-500">Rotten</span>
-                            <span className="text-red-500">{detailedContent?.ratings?.rottenTomatoes?.score || content.ratings?.rottenTomatoes?.score}%</span>
+                          <div className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-card border border-border rounded-xs text-foreground font-medium">
+                            <span className="text-muted-foreground">RT</span>
+                            <span>{detailedContent?.ratings?.rottenTomatoes?.score || content.ratings?.rottenTomatoes?.score}%</span>
                           </div>
                         )}
 
-                        <span className="text-zinc-300 font-bold ml-2">{content.releaseDate?.substring(0, 4)}</span>
-                        <span className="border border-white/20 px-2 py-0.5 rounded text-[10px] uppercase font-bold tracking-widest text-zinc-300">
+                        <span className="text-foreground font-medium">{content.releaseDate?.substring(0, 4)}</span>
+                        <span className="border border-border px-1.5 py-0.5 rounded-xs text-[10px] uppercase font-semibold tracking-wider text-muted-foreground">
                           {content.type === 'tv' ? 'Series' : 'Movie'}
                         </span>
                       </div>
 
-                      <p 
+                      <p
                         data-testid="modal-overview"
-                        className="text-xl text-zinc-300 leading-relaxed font-light max-w-4xl"
+                        className="text-base text-foreground/90 leading-relaxed max-w-3xl"
                       >
                         {detailedContent?.description || content.description || detailedContent?.overview || content.overview || 'No description available.'}
                       </p>
 
                       {detailedContent?.cast && detailedContent.cast.length > 0 && (
-                        <div className="space-y-6">
-                          <h3 className="text-zinc-500 text-xs font-black uppercase tracking-widest">
+                        <div className="space-y-3">
+                          <h3 className="text-muted-foreground text-[11px] font-semibold uppercase tracking-[0.08em]">
                             Featured Cast
                           </h3>
-                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-6">
+                          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
                             {detailedContent.cast.map((c: CastMember) => (
                               <div
                                 key={c.id}
-                                className="group/cast space-y-3 cursor-pointer"
+                                className="group/cast space-y-1.5 cursor-pointer"
                                 onClick={() => openCastModal(c.id, c.name)}
                               >
-                                <div className="aspect-4/5 relative rounded-lg overflow-hidden bg-zinc-900 ring-1 ring-white/5 group-hover/cast:ring-white/20 transition-all">
+                                <div className="aspect-4/5 relative rounded-sm overflow-hidden bg-card border border-border group-hover/cast:border-foreground/40 transition-colors">
                                   <OptimizedImage
                                     src={c.profilePath || '/images/cast_placeholder.jpg'}
                                     alt={c.name}
                                     fill
-                                    className="object-cover group-hover/cast:scale-105 transition-transform duration-500 grayscale group-hover/cast:grayscale-0"
+                                    className="object-cover group-hover/cast:scale-[1.03] transition-transform duration-300"
                                   />
-                                  <div className="absolute inset-0 bg-linear-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover/cast:opacity-100 transition-opacity" />
                                 </div>
                                 <div>
-                                  <p className="text-white font-bold text-sm truncate">{c.name}</p>
-                                  <p className="text-zinc-500 text-xs truncate font-medium tracking-tight">
+                                  <p className="text-foreground font-semibold text-xs truncate">{c.name}</p>
+                                  <p className="text-muted-foreground text-[11px] truncate">
                                     {c.character}
                                   </p>
                                 </div>
@@ -413,27 +454,26 @@ export default function ContentModal() {
                       )}
 
                       {recommendations.length > 0 && (
-                        <div className="space-y-6 pt-12">
-                          <div className="flex items-center gap-3">
-                            <h3 className="text-white text-xs font-black uppercase tracking-widest">More Like This</h3>
-                          </div>
-                          <div className="flex gap-4 overflow-x-auto no-scrollbar pb-8">
+                        <div className="space-y-3 pt-4 border-t border-border">
+                          <h3 className="text-foreground text-xs font-bold uppercase tracking-[0.08em]">
+                            More Like This
+                          </h3>
+                          <div className="flex gap-3 overflow-x-auto scrollbar-hide pb-2">
                             {recommendations.map(item => (
                               <div
                                 key={item.id}
                                 onClick={() => openContentModal(item, providerId)}
-                                className="w-40 shrink-0 group/rec cursor-pointer"
+                                className="w-32 shrink-0 group/rec cursor-pointer space-y-1.5"
                               >
-                                <div className="aspect-2/3 relative rounded-lg overflow-hidden ring-1 ring-white/5 group-hover/rec:ring-primary/40 transition-all">
+                                <div className="aspect-2/3 relative rounded-sm overflow-hidden bg-card border border-border group-hover/rec:border-foreground/50 transition-colors">
                                   <OptimizedImage
                                     src={item.poster || item.poster_path || item.backdrop || item.backdrop_path}
                                     alt={item.title}
                                     fill
-                                    className="object-cover transition-transform duration-700 group-hover/rec:scale-110"
+                                    className="object-cover transition-transform duration-300 group-hover/rec:scale-[1.03]"
                                   />
-                                  <div className="absolute inset-0 bg-linear-to-t from-black via-transparent to-transparent opacity-60" />
                                 </div>
-                                <p className="text-[10px] font-bold text-white mt-3 truncate uppercase tracking-tighter opacity-60 group-hover/rec:opacity-100 transition-opacity">
+                                <p className="text-xs font-medium text-foreground truncate">
                                   {item.title}
                                 </p>
                               </div>
@@ -443,18 +483,24 @@ export default function ContentModal() {
                       )}
                     </div>
 
-                    <div className="space-y-8 lg:border-l lg:border-white/5 lg:pl-12">
-                      <div className="space-y-2">
-                        <span className="text-zinc-500 text-[10px] uppercase font-black tracking-widest">Director</span>
-                        <p className="text-zinc-300 font-bold">{detailedContent?.director || 'N/A'}</p>
+                    <div className="space-y-5 lg:border-l lg:border-border lg:pl-6">
+                      <div className="space-y-1">
+                        <span className="text-muted-foreground text-[10px] uppercase font-semibold tracking-[0.08em]">
+                          Director
+                        </span>
+                        <p className="text-foreground text-sm font-medium">
+                          {detailedContent?.director || 'N/A'}
+                        </p>
                       </div>
                       <div className="space-y-2">
-                        <span className="text-zinc-500 text-[10px] uppercase font-black tracking-widest">Genres</span>
-                        <div className="flex flex-wrap gap-2">
+                        <span className="text-muted-foreground text-[10px] uppercase font-semibold tracking-[0.08em]">
+                          Genres
+                        </span>
+                        <div className="flex flex-wrap gap-1.5">
                           {(detailedContent?.genres || content.genres)?.map(g => (
                             <span
                               key={g}
-                              className="text-xs text-zinc-400 bg-zinc-900 px-2 py-1 rounded border border-white/5"
+                              className="text-xs text-foreground bg-card px-2 py-0.5 rounded-xs border border-border"
                             >
                               {g}
                             </span>

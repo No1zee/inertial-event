@@ -186,8 +186,37 @@ async function fetchYts(imdbId: string): Promise<TorrentSourceDTO[]> {
   return [];
 }
 
+type ServerDebridProvider =
+  | 'torbox'
+  | 'offcloud'
+  | 'debrid-link'
+  | 'alldebrid'
+  | 'real-debrid';
+
+function detectServerDebridProvider(): ServerDebridProvider | null {
+  if (process.env.TORBOX_API_KEY?.trim()) return 'torbox';
+  if (process.env.OFFCLOUD_API_KEY?.trim()) return 'offcloud';
+  if (process.env.DEBRID_LINK_API_KEY?.trim()) return 'debrid-link';
+  if (process.env.ALLDEBRID_API_KEY?.trim()) return 'alldebrid';
+  if (process.env.REAL_DEBRID_API_KEY?.trim()) return 'real-debrid';
+  return null;
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
+  const serverDebrid = detectServerDebridProvider();
+
+  if (searchParams.get('capabilities') === '1') {
+    return NextResponse.json(
+      { serverDebrid },
+      {
+        headers: {
+          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        },
+      }
+    );
+  }
+
   const id = searchParams.get('id')?.trim() || '';
   const type = searchParams.get('type')?.trim() || '';
   const season = searchParams.get('season')?.trim() || '1';
@@ -214,7 +243,7 @@ export async function GET(request: NextRequest) {
 
   if (!imdbId) {
     return NextResponse.json(
-      { imdbId: null, sources: [] },
+      { imdbId: null, sources: [], serverDebrid },
       { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } }
     );
   }
@@ -248,7 +277,7 @@ export async function GET(request: NextRequest) {
     .slice(0, 20);
 
   return NextResponse.json(
-    { imdbId, sources },
+    { imdbId, sources, serverDebrid },
     {
       headers: {
         'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=3600',
