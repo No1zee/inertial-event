@@ -13,7 +13,16 @@ const TRACKERS = [
 const TRACKER_QUERY = TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join('');
 
 const TORRENTIO_BASE = 'https://torrentio.strem.fun/stream';
+const STREMTHRU_TORZ_BASE =
+  'https://stremthru.13377001.xyz/stremio/torz/eyJzdG9yZXMiOlt7ImMiOiJwMnAiLCJ0IjoiIn1dfQ==/stream';
+const PEERFLIX_BASE = 'https://addon.peerflix.mov/stream';
+const APIBAY_BASE = 'https://apibay.org';
+const KNABEN_BASE = 'https://api.knaben.org/v2/search';
+const EZTV_BASE = 'https://eztvx.to/api/get-torrents';
 const YTS_MIRRORS = ['https://movies-api.accel.li', 'https://yts.lt'];
+
+const NO_RESULTS_HASH = '0'.repeat(40);
+const HEX_40_RE = /^[a-f0-9]{40}$/;
 
 export interface TorrentSourceDTO {
   infoHash: string;
@@ -25,6 +34,32 @@ export interface TorrentSourceDTO {
   provider: string;
   codec: string;
   fileIdx?: number;
+}
+
+interface ProviderFetchResult {
+  providerKey: string;
+  items: TorrentSourceDTO[];
+}
+
+interface MediaMeta {
+  imdbId: string | null;
+  title: string;
+  year: string;
+}
+
+function getValidTmdbKey(): string | null {
+  const candidates = [process.env.NEXT_PUBLIC_TMDB_API_KEY, process.env.TMDB_API_KEY];
+  let fallback: string | null = null;
+
+  for (const raw of candidates) {
+    const key = raw?.trim().replace(/^["']|["']$/g, '') || '';
+    if (!key || key.length < 16) continue;
+    if (/your|change|placeholder/i.test(key)) continue;
+    if (/^[a-f0-9]{32}$/i.test(key)) return key;
+    if (!fallback) fallback = key;
+  }
+
+  return fallback;
 }
 
 function buildMagnet(infoHash: string, title: string): string {
@@ -49,6 +84,56 @@ function detectCodec(raw: string): string {
   return '';
 }
 
+function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const gb = 1024 ** 3;
+  const mb = 1024 ** 2;
+  if (bytes >= gb) return `${(bytes / gb).toFixed(2)} GB`;
+  if (bytes >= mb) return `${Math.round(bytes / mb)} MB`;
+  return '';
+}
+
+function buildEpisodeRegex(season: string, episode: string): RegExp {
+  const sNum = Number(season);
+  const eNum = Number(episode);
+  return new RegExp(
+    `(?:^|[^a-z0-9])(?:s0*${sNum}[ ._-]?e0*${eNum}|0*${sNum}x0*${eNum})(?!\\d)`,
+    'i'
+  );
+}
+
+function extractInfoHashFromMagnet(magnet: string): string {
+  const match = magnet.match(/btih:([a-f0-9]{40})/i);
+  return match ? match[1].toLowerCase() : '';
+}
+
+function matchesMovieTitle(candidateTitle: string, expectedTitle: string): boolean {
+  const normalize = (value: string) =>
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((tok) => tok.length > 1 && !['the', 'and', 'for'].includes(tok));
+
+  const expectedTokens = normalize(expectedTitle);
+  if (expectedTokens.length === 0) return true;
+  const normalizedCandidate = candidateTitle.toLowerCase().replace(/[^a-z0-9]/g, ' ');
+  return expectedTokens.every((tok) => normalizedCandidate.includes(tok));
+}
+
+function getProviderBonus(item: TorrentSourceDTO): number {
+  const p = item.provider.toLowerCase();
+  if (p === 'torrentio') return 40;
+  if (p.startsWith('stremthru torz')) return 38;
+  if (p.startsWith('peerflix')) return 35;
+  if (p === 'yts') return 35;
+  if (p === 'eztv') return 25;
+  if (p === 'the pirate bay') return 20;
+  if (p.startsWith('knaben')) return 15;
+  // Sub-tracker names returned by Torrentio (e.g. 1337x, ThePirateBay, TorrentGalaxy)
+  return 38;
+}
+
 function getScore(item: TorrentSourceDTO): number {
   let score = Math.min(item.seeders, 1000);
   // Bonus for broad browser/Electron codec compatibility
@@ -61,78 +146,84 @@ function getScore(item: TorrentSourceDTO): number {
     else if (item.quality === '4K') score += 120;
     else if (item.quality === '720p') score += 80;
   }
+  // Ranked provider reliability tie-breaker
+  score += getProviderBonus(item);
   // Heavily penalize dead torrents
   if (item.seeders === 0) score -= 500;
   return score;
 }
 
-async function resolveImdbId(
-  tmdbId: string,
-  isMovie: boolean
-): Promise<string | null> {
-  const tmdbKey = process.env.TMDB_API_KEY || process.env.NEXT_PUBLIC_TMDB_API_KEY;
-  if (!tmdbKey || tmdbKey === 'your_tmdb_key_here') return null;
+async function resolveMediaMeta(tmdbId: string, isMovie: boolean): Promise<MediaMeta> {
+  const tmdbKey = getValidTmdbKey();
+  if (!tmdbKey) return { imdbId: null, title: '', year: '' };
 
   try {
-    const endpoint = `https://api.themoviedb.org/3/${isMovie ? 'movie' : 'tv'}/${encodeURIComponent(tmdbId)}/external_ids?api_key=${encodeURIComponent(tmdbKey)}`;
+    const endpoint = `https://api.themoviedb.org/3/${isMovie ? 'movie' : 'tv'}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(tmdbKey)}&append_to_response=external_ids`;
     const res = await fetch(endpoint, {
       signal: AbortSignal.timeout(4000),
       next: { revalidate: 86400 },
     });
-    if (!res.ok) return null;
+    if (!res.ok) return { imdbId: null, title: '', year: '' };
     const data = await res.json();
-    const imdb = data?.imdb_id;
-    return typeof imdb === 'string' && /^tt\d+$/.test(imdb) ? imdb : null;
+    const rawImdb = data?.external_ids?.imdb_id ?? data?.imdb_id;
+    const imdbId = typeof rawImdb === 'string' && /^tt\d+$/.test(rawImdb) ? rawImdb : null;
+    const title = String(data?.title || data?.name || '').trim();
+    const rawDate = String(data?.release_date || data?.first_air_date || '');
+    const yearMatch = rawDate.match(/^(\d{4})/);
+    return { imdbId, title, year: yearMatch ? yearMatch[1] : '' };
   } catch {
-    return null;
+    return { imdbId: null, title: '', year: '' };
   }
 }
 
-async function fetchTorrentio(
-  imdbId: string,
-  isMovie: boolean,
-  season: string,
-  episode: string
-): Promise<TorrentSourceDTO[]> {
-  const url = isMovie
-    ? `${TORRENTIO_BASE}/movie/${imdbId}.json`
-    : `${TORRENTIO_BASE}/series/${imdbId}:${season}:${episode}.json`;
-
-  const res = await fetch(url, {
-    headers: {
-      'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
-      Accept: 'application/json',
-    },
-    signal: AbortSignal.timeout(4500),
-  });
-  if (!res.ok) return [];
-
-  const data = await res.json();
-  const streams: any[] = Array.isArray(data?.streams) ? data.streams : [];
-
+function parseStremioStreams(
+  streams: any[],
+  fallbackProvider: string,
+  defaultRankProvider: string
+): TorrentSourceDTO[] {
   return streams
     .map((stream): TorrentSourceDTO | null => {
-      const infoHash = typeof stream?.infoHash === 'string' ? stream.infoHash.trim().toLowerCase() : '';
-      if (!/^[a-f0-9]{40}$/.test(infoHash)) return null;
+      const directHash =
+        typeof stream?.infoHash === 'string' ? stream.infoHash.trim().toLowerCase() : '';
+      const magnetHash =
+        typeof stream?.url === 'string' && stream.url.startsWith('magnet:')
+          ? extractInfoHashFromMagnet(stream.url)
+          : '';
+      const infoHash = HEX_40_RE.test(directHash) ? directHash : magnetHash;
+      if (!HEX_40_RE.test(infoHash)) return null;
 
-      const rawTitle = String(stream?.title || stream?.name || 'Stream');
-      const lines = rawTitle.split('\n').map((l: string) => l.trim()).filter(Boolean);
+      const rawTitle = String(stream?.title || stream?.description || stream?.name || 'Stream');
+      const lines = rawTitle
+        .split('\n')
+        .map((l: string) => l.trim())
+        .filter(Boolean);
       const displayTitle = lines[0] || rawTitle;
       const metaLine = lines.slice(1).join(' ');
 
       const seedersMatch = rawTitle.match(/👤\s*(\d+)/);
-      const sizeMatch = rawTitle.match(/💾\s*([\d.]+\s*(?:GB|MB|TB))/i) || rawTitle.match(/([\d.]+\s*(?:GB|MB))/i);
+      const sizeMatch =
+        rawTitle.match(/💾\s*([\d.]+\s*(?:GB|MB|TB))/i) || rawTitle.match(/([\d.]+\s*(?:GB|MB))/i);
       const sourceMatch = rawTitle.match(/⚙️\s*([^\n]+)/);
       const combinedQuality = `${stream?.name || ''} ${rawTitle}`;
+      const trackerLabel = sourceMatch ? sourceMatch[1].trim() : '';
+      const provider =
+        defaultRankProvider === 'Torrentio'
+          ? trackerLabel || fallbackProvider
+          : trackerLabel
+            ? `${defaultRankProvider} · ${trackerLabel}`
+            : fallbackProvider;
 
       return {
         infoHash,
-        magnet: buildMagnet(infoHash, displayTitle),
+        magnet:
+          typeof stream?.url === 'string' && stream.url.startsWith('magnet:')
+            ? stream.url
+            : buildMagnet(infoHash, displayTitle),
         title: displayTitle,
         quality: normalizeQuality(combinedQuality),
         size: sizeMatch ? sizeMatch[1].replace(/\s+/, ' ') : '',
         seeders: seedersMatch ? Number(seedersMatch[1]) : 0,
-        provider: sourceMatch ? sourceMatch[1].trim() : 'Torrentio',
+        provider,
         codec: detectCodec(`${displayTitle} ${metaLine}`),
         fileIdx: typeof stream?.fileIdx === 'number' ? stream.fileIdx : undefined,
       };
@@ -140,7 +231,220 @@ async function fetchTorrentio(
     .filter((item): item is TorrentSourceDTO => item !== null);
 }
 
-async function fetchYts(imdbId: string): Promise<TorrentSourceDTO[]> {
+async function fetchStremioAddon(
+  providerKey: string,
+  baseUrl: string,
+  imdbId: string,
+  isMovie: boolean,
+  season: string,
+  episode: string
+): Promise<ProviderFetchResult> {
+  const url = isMovie
+    ? `${baseUrl}/movie/${imdbId}.json`
+    : `${baseUrl}/series/${imdbId}:${season}:${episode}.json`;
+
+  try {
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return { providerKey, items: [] };
+
+    const data = await res.json();
+    const streams: any[] = Array.isArray(data?.streams) ? data.streams : [];
+    return {
+      providerKey,
+      items: parseStremioStreams(streams, providerKey, providerKey),
+    };
+  } catch {
+    return { providerKey, items: [] };
+  }
+}
+
+async function fetchPirateBay(
+  imdbId: string,
+  title: string,
+  isMovie: boolean,
+  season: string,
+  episode: string
+): Promise<ProviderFetchResult> {
+  const providerKey = 'The Pirate Bay';
+  try {
+    const sPad = season.padStart(2, '0');
+    const ePad = episode.padStart(2, '0');
+    const query = isMovie ? imdbId : title ? `${title} S${sPad}E${ePad}` : '';
+    if (!query) return { providerKey, items: [] };
+
+    const epRegex = buildEpisodeRegex(season, episode);
+    const url = `${APIBAY_BASE}/q.php?q=${encodeURIComponent(query)}&cat=200`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return { providerKey, items: [] };
+
+    const data = await res.json();
+    if (!Array.isArray(data)) return { providerKey, items: [] };
+
+    const items = data
+      .map((row: any): TorrentSourceDTO | null => {
+        const infoHash =
+          typeof row?.info_hash === 'string' ? row.info_hash.trim().toLowerCase() : '';
+        if (!HEX_40_RE.test(infoHash) || infoHash === NO_RESULTS_HASH) return null;
+
+        const name = String(row?.name || '').trim();
+        if (!name) return null;
+        if (!isMovie && !epRegex.test(name)) return null;
+
+        return {
+          infoHash,
+          magnet: buildMagnet(infoHash, name),
+          title: name,
+          quality: normalizeQuality(name),
+          size: formatBytes(Number(row?.size)),
+          seeders: Number(row?.seeders) || 0,
+          provider: providerKey,
+          codec: detectCodec(name),
+        };
+      })
+      .filter((item): item is TorrentSourceDTO => item !== null);
+
+    return { providerKey, items };
+  } catch {
+    return { providerKey, items: [] };
+  }
+}
+
+async function fetchKnaben(
+  title: string,
+  year: string,
+  type: string,
+  isMovie: boolean,
+  season: string,
+  episode: string
+): Promise<ProviderFetchResult> {
+  const providerKey = 'Knaben';
+  if (!title) return { providerKey, items: [] };
+
+  try {
+    const sPad = season.padStart(2, '0');
+    const ePad = episode.padStart(2, '0');
+    const query = isMovie ? `${title}${year ? ` ${year}` : ''}` : `${title} S${sPad}E${ePad}`;
+    const category = isMovie ? '3000000' : type === 'anime' ? '6000000' : '2000000';
+    const epRegex = buildEpisodeRegex(season, episode);
+
+    const url = `${KNABEN_BASE}?q=${encodeURIComponent(query)}&s=40&c=${category}`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return { providerKey, items: [] };
+
+    const data = await res.json();
+    const hits: any[] = Array.isArray(data?.hits) ? data.hits : [];
+
+    const items = hits
+      .map((hit: any): TorrentSourceDTO | null => {
+        const directHash = typeof hit?.hash === 'string' ? hit.hash.trim().toLowerCase() : '';
+        const magnetUrl = typeof hit?.magnetUrl === 'string' ? hit.magnetUrl : '';
+        const infoHash = HEX_40_RE.test(directHash)
+          ? directHash
+          : extractInfoHashFromMagnet(magnetUrl);
+        if (!HEX_40_RE.test(infoHash) || infoHash === NO_RESULTS_HASH) return null;
+
+        const hitTitle = String(hit?.title || '').trim();
+        if (!hitTitle) return null;
+        if (isMovie && !matchesMovieTitle(hitTitle, title)) return null;
+        if (!isMovie && !epRegex.test(hitTitle)) return null;
+
+        const tracker = typeof hit?.tracker === 'string' ? hit.tracker.trim() : '';
+
+        return {
+          infoHash,
+          magnet: magnetUrl.startsWith('magnet:') ? magnetUrl : buildMagnet(infoHash, hitTitle),
+          title: hitTitle,
+          quality: normalizeQuality(hitTitle),
+          size: formatBytes(Number(hit?.bytes)),
+          seeders: Number(hit?.seeders) || 0,
+          provider: tracker ? `Knaben · ${tracker}` : 'Knaben',
+          codec: detectCodec(hitTitle),
+        };
+      })
+      .filter((item): item is TorrentSourceDTO => item !== null);
+
+    return { providerKey, items };
+  } catch {
+    return { providerKey, items: [] };
+  }
+}
+
+async function fetchEztv(
+  imdbId: string,
+  season: string,
+  episode: string
+): Promise<ProviderFetchResult> {
+  const providerKey = 'EZTV';
+  try {
+    const numericImdb = imdbId.replace(/^tt/i, '');
+    const url = `${EZTV_BASE}?imdb_id=${encodeURIComponent(numericImdb)}&limit=100`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(4000),
+    });
+    if (!res.ok) return { providerKey, items: [] };
+
+    const data = await res.json();
+    const torrents: any[] = Array.isArray(data?.torrents) ? data.torrents : [];
+    const targetSeason = Number(season);
+    const targetEpisode = Number(episode);
+
+    const items = torrents
+      .filter(
+        (t) => Number(t?.season) === targetSeason && Number(t?.episode) === targetEpisode
+      )
+      .map((t): TorrentSourceDTO | null => {
+        const infoHash = typeof t?.hash === 'string' ? t.hash.trim().toLowerCase() : '';
+        if (!HEX_40_RE.test(infoHash)) return null;
+
+        const title = String(t?.title || t?.filename || 'Episode').trim();
+        const magnetUrl =
+          typeof t?.magnet_url === 'string' && t.magnet_url.startsWith('magnet:')
+            ? t.magnet_url
+            : buildMagnet(infoHash, title);
+
+        return {
+          infoHash,
+          magnet: magnetUrl,
+          title,
+          quality: normalizeQuality(`${title} ${t?.filename || ''}`),
+          size: formatBytes(Number(t?.size_bytes)),
+          seeders: Number(t?.seeds) || 0,
+          provider: providerKey,
+          codec: detectCodec(`${title} ${t?.filename || ''}`),
+        };
+      })
+      .filter((item): item is TorrentSourceDTO => item !== null);
+
+    return { providerKey, items };
+  } catch {
+    return { providerKey, items: [] };
+  }
+}
+
+async function fetchYts(imdbId: string): Promise<ProviderFetchResult> {
+  const providerKey = 'YTS';
   for (const mirror of YTS_MIRRORS) {
     try {
       const url = `${mirror}/api/v2/list_movies.json?query_term=${encodeURIComponent(imdbId)}&limit=1`;
@@ -149,7 +453,7 @@ async function fetchYts(imdbId: string): Promise<TorrentSourceDTO[]> {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(4000),
       });
       if (!res.ok) continue;
 
@@ -158,10 +462,10 @@ async function fetchYts(imdbId: string): Promise<TorrentSourceDTO[]> {
       const torrents: any[] = Array.isArray(movie?.torrents) ? movie.torrents : [];
       if (torrents.length === 0) continue;
 
-      return torrents
+      const items = torrents
         .map((t): TorrentSourceDTO | null => {
           const infoHash = typeof t?.hash === 'string' ? t.hash.trim().toLowerCase() : '';
-          if (!/^[a-f0-9]{40}$/.test(infoHash)) return null;
+          if (!HEX_40_RE.test(infoHash)) return null;
 
           const qualityRaw = String(t?.quality || '720p');
           const releaseType = t?.type ? String(t.type).toUpperCase() : '';
@@ -174,16 +478,18 @@ async function fetchYts(imdbId: string): Promise<TorrentSourceDTO[]> {
             quality: normalizeQuality(qualityRaw),
             size: String(t?.size || ''),
             seeders: Number(t?.seeds) || 0,
-            provider: 'YTS',
+            provider: providerKey,
             codec: detectCodec(String(t?.video_codec || 'x264')),
           };
         })
         .filter((item): item is TorrentSourceDTO => item !== null);
+
+      return { providerKey, items };
     } catch {
       // Try next mirror
     }
   }
-  return [];
+  return { providerKey, items: [] };
 }
 
 type ServerDebridProvider =
@@ -237,47 +543,76 @@ export async function GET(request: NextRequest) {
   }
 
   const isMovie = type === 'movie';
-  const imdbId = /^tt\d+$/.test(providedImdb)
-    ? providedImdb
-    : await resolveImdbId(cleanId, isMovie);
+  const meta = await resolveMediaMeta(cleanId, isMovie);
+  const imdbId = /^tt\d+$/.test(providedImdb) ? providedImdb : meta.imdbId;
 
   if (!imdbId) {
     return NextResponse.json(
-      { imdbId: null, sources: [], serverDebrid },
+      { imdbId: null, sources: [], serverDebrid, activeProviders: [] },
       { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } }
     );
   }
 
-  const tasks: Promise<TorrentSourceDTO[]>[] = [
-    fetchTorrentio(imdbId, isMovie, season, episode),
+  // 6 ranked free, zero-key torrent indexers queried in parallel
+  const tasks: Promise<ProviderFetchResult>[] = [
+    fetchStremioAddon('Torrentio', TORRENTIO_BASE, imdbId, isMovie, season, episode),
+    fetchStremioAddon('StremThru Torz', STREMTHRU_TORZ_BASE, imdbId, isMovie, season, episode),
+    fetchStremioAddon('Peerflix', PEERFLIX_BASE, imdbId, isMovie, season, episode),
+    fetchPirateBay(imdbId, meta.title, isMovie, season, episode),
+    fetchKnaben(meta.title, meta.year, type, isMovie, season, episode),
+    isMovie ? fetchYts(imdbId) : fetchEztv(imdbId, season, episode),
   ];
-  if (isMovie) {
-    tasks.push(fetchYts(imdbId));
-  }
 
   const settled = await Promise.allSettled(tasks);
   const combined: TorrentSourceDTO[] = [];
+  const activeProviders: string[] = [];
+
   for (const result of settled) {
-    if (result.status === 'fulfilled' && Array.isArray(result.value)) {
-      combined.push(...result.value);
+    if (result.status === 'fulfilled' && result.value.items.length > 0) {
+      activeProviders.push(result.value.providerKey);
+      combined.push(...result.value.items);
     }
   }
 
-  // Deduplicate by lowercase infoHash, keeping entry with more metadata / seeders
+  // Deduplicate by lowercase infoHash, keeping richer metadata and higher seeders
   const byHash = new Map<string, TorrentSourceDTO>();
   for (const item of combined) {
     const existing = byHash.get(item.infoHash);
-    if (!existing || item.seeders > existing.seeders || (existing.provider !== 'YTS' && item.provider === 'YTS')) {
+    if (!existing) {
       byHash.set(item.infoHash, item);
+      continue;
+    }
+
+    const preferIncoming =
+      item.seeders > existing.seeders ||
+      (item.seeders === existing.seeders &&
+        item.fileIdx !== undefined &&
+        existing.fileIdx === undefined) ||
+      (existing.provider !== 'YTS' && item.provider === 'YTS' && item.seeders >= existing.seeders);
+
+    if (preferIncoming) {
+      byHash.set(item.infoHash, {
+        ...item,
+        size: item.size || existing.size,
+        codec: item.codec || existing.codec,
+        fileIdx: item.fileIdx ?? existing.fileIdx,
+      });
+    } else if (!existing.size || !existing.codec || existing.fileIdx === undefined) {
+      byHash.set(item.infoHash, {
+        ...existing,
+        size: existing.size || item.size,
+        codec: existing.codec || item.codec,
+        fileIdx: existing.fileIdx ?? item.fileIdx,
+      });
     }
   }
 
   const sources = Array.from(byHash.values())
     .sort((a, b) => getScore(b) - getScore(a))
-    .slice(0, 20);
+    .slice(0, 30);
 
   return NextResponse.json(
-    { imdbId, sources, serverDebrid },
+    { imdbId, sources, serverDebrid, activeProviders },
     {
       headers: {
         'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=3600',

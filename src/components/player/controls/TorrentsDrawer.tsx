@@ -209,7 +209,7 @@ export function TorrentsDrawer({
               </span>
             </div>
             <p className="text-xs text-zinc-400 truncate mt-0.5">
-              {title ? `${title} · ` : ''}Torrentio &amp; YTS live index
+              {title ? `${title} · ` : ''}6 ranked free indexers · Torrentio, Torz, Peerflix, TPB, Knaben, YTS/EZTV
             </p>
           </div>
           <div className="flex items-center gap-1.5 shrink-0">
@@ -399,7 +399,7 @@ export function TorrentsDrawer({
           {isLoading ? (
             <div className="flex flex-col items-center justify-center py-20 text-zinc-400 gap-3">
               <Loader2 className="w-7 h-7 animate-spin text-primary" />
-              <span className="text-xs font-medium">Searching Torrentio &amp; YTS...</span>
+              <span className="text-xs font-medium">Searching 6 live torrent indexers...</span>
             </div>
           ) : error ? (
             <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/20 text-red-300 text-xs flex items-start gap-2.5">

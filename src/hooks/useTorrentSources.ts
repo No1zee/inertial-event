@@ -158,6 +158,137 @@ export function writeDebridConfig(config: DebridConfig): void {
   }
 }
 
+const TORRENTIO_TRACKER_QUERY = [
+  'udp://tracker.opentrackr.org:1337/announce',
+  'udp://open.demonii.com:1337/announce',
+  'udp://tracker.openbittorrent.com:80/announce',
+  'udp://open.stealth.si:80/announce',
+  'udp://exodus.desync.com:6969/announce',
+]
+  .map((t) => `&tr=${encodeURIComponent(t)}`)
+  .join('');
+
+function normalizeTorrentQuality(raw: string): TorrentItem['quality'] {
+  const lower = raw.toLowerCase();
+  if (lower.includes('2160') || lower.includes('4k') || lower.includes('uhd')) return '4K';
+  if (lower.includes('1080')) return '1080p';
+  if (lower.includes('720')) return '720p';
+  if (lower.includes('480')) return '480p';
+  return 'SD';
+}
+
+function detectTorrentCodec(raw: string): string {
+  const lower = raw.toLowerCase();
+  if (lower.includes('av1')) return 'AV1';
+  if (lower.includes('hevc') || lower.includes('x265') || lower.includes('h265') || lower.includes('h.265')) return 'HEVC';
+  if (lower.includes('x264') || lower.includes('h264') || lower.includes('h.264') || lower.includes('avc')) return 'H.264';
+  if (lower.includes('xvid')) return 'XviD';
+  return '';
+}
+
+export async function fetchTorrentioDirect(
+  imdbId: string,
+  type: 'movie' | 'tv' | 'anime' | 'series',
+  season: number,
+  episode: number
+): Promise<TorrentItem[]> {
+  if (!/^tt\d+$/.test(imdbId)) return [];
+  const isMovie = type === 'movie';
+  const url = isMovie
+    ? `https://torrentio.strem.fun/stream/movie/${imdbId}.json`
+    : `https://torrentio.strem.fun/stream/series/${imdbId}:${season}:${episode}.json`;
+
+  try {
+    const res = await fetch(url, {
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!res.ok) return [];
+    const data = await res.json();
+    const streams: any[] = Array.isArray(data?.streams) ? data.streams : [];
+
+    return streams
+      .map((stream): TorrentItem | null => {
+        const rawHash =
+          typeof stream?.infoHash === 'string' ? stream.infoHash.trim().toLowerCase() : '';
+        if (!/^[a-f0-9]{40}$/.test(rawHash)) return null;
+
+        const rawTitle = String(stream?.title || stream?.description || stream?.name || 'Stream');
+        const lines = rawTitle
+          .split('\n')
+          .map((l: string) => l.trim())
+          .filter(Boolean);
+        const displayTitle = lines[0] || rawTitle;
+        const metaLine = lines.slice(1).join(' ');
+
+        const seedersMatch = rawTitle.match(/👤\s*(\d+)/);
+        const sizeMatch =
+          rawTitle.match(/💾\s*([\d.]+\s*(?:GB|MB|TB))/i) || rawTitle.match(/([\d.]+\s*(?:GB|MB))/i);
+        const sourceMatch = rawTitle.match(/⚙️\s*([^\n]+)/);
+
+        return {
+          infoHash: rawHash,
+          magnet: `magnet:?xt=urn:btih:${rawHash}&dn=${encodeURIComponent(displayTitle)}${TORRENTIO_TRACKER_QUERY}`,
+          title: displayTitle,
+          quality: normalizeTorrentQuality(`${stream?.name || ''} ${rawTitle}`),
+          size: sizeMatch ? sizeMatch[1].replace(/\s+/, ' ') : '',
+          seeders: seedersMatch ? Number(seedersMatch[1]) : 0,
+          provider: sourceMatch ? sourceMatch[1].trim() : 'Torrentio',
+          codec: detectTorrentCodec(`${displayTitle} ${metaLine}`),
+          fileIdx: typeof stream?.fileIdx === 'number' ? stream.fileIdx : undefined,
+        };
+      })
+      .filter((item): item is TorrentItem => item !== null);
+  } catch {
+    return [];
+  }
+}
+
+export function mergeAndDedupeTorrents(
+  primary: TorrentItem[],
+  extra: TorrentItem[]
+): TorrentItem[] {
+  const byHash = new Map<string, TorrentItem>();
+
+  const upsert = (item: TorrentItem) => {
+    const key = (item.infoHash || '').trim().toLowerCase();
+    if (!key) return;
+    const normalized: TorrentItem = { ...item, infoHash: key };
+    const existing = byHash.get(key);
+    if (!existing) {
+      byHash.set(key, normalized);
+      return;
+    }
+
+    const preferIncoming =
+      normalized.seeders > existing.seeders ||
+      (normalized.seeders === existing.seeders &&
+        normalized.fileIdx !== undefined &&
+        existing.fileIdx === undefined);
+
+    if (preferIncoming) {
+      byHash.set(key, {
+        ...normalized,
+        size: normalized.size || existing.size,
+        codec: normalized.codec || existing.codec,
+        fileIdx: normalized.fileIdx ?? existing.fileIdx,
+      });
+    } else if (!existing.size || !existing.codec || existing.fileIdx === undefined) {
+      byHash.set(key, {
+        ...existing,
+        size: existing.size || normalized.size,
+        codec: existing.codec || normalized.codec,
+        fileIdx: existing.fileIdx ?? normalized.fileIdx,
+      });
+    }
+  };
+
+  for (const item of primary) upsert(item);
+  for (const item of extra) upsert(item);
+
+  return Array.from(byHash.values());
+}
+
 interface UseTorrentSourcesParams {
   tmdbId: string;
   type: 'movie' | 'tv' | 'anime' | 'series';
@@ -206,6 +337,7 @@ export function useTorrentSources({
     imdbId: string | null;
     sources: TorrentItem[];
     serverDebrid?: ActiveDebridProvider | null;
+    activeProviders?: string[];
   }>({
     queryKey: ['torrents', cleanId, type, season, episode, imdbId || ''],
     queryFn: async () => {
@@ -231,7 +363,25 @@ export function useTorrentSources({
         cachedServerDebrid = null;
         setServerDebrid(null);
       }
-      return data;
+
+      const activeProviders: string[] = Array.isArray(data?.activeProviders)
+        ? [...data.activeProviders]
+        : [];
+      let sources: TorrentItem[] = Array.isArray(data?.sources) ? data.sources : [];
+
+      if (data?.imdbId && !activeProviders.includes('Torrentio')) {
+        const directTorrentio = await fetchTorrentioDirect(data.imdbId, type, season, episode);
+        if (directTorrentio.length > 0) {
+          sources = mergeAndDedupeTorrents(sources, directTorrentio);
+          activeProviders.unshift('Torrentio');
+        }
+      }
+
+      return {
+        ...data,
+        sources,
+        activeProviders,
+      };
     },
     enabled: enabled && /^\d+$/.test(cleanId),
     staleTime: 15 * 60 * 1000,
@@ -312,6 +462,7 @@ export function useTorrentSources({
   return {
     torrents: query.data?.sources || [],
     imdbId: query.data?.imdbId || null,
+    activeProviders: query.data?.activeProviders || [],
     serverDebrid: queryServerDebrid,
     effectiveProvider,
     isLoading: query.isLoading,

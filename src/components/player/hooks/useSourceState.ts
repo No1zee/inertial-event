@@ -9,6 +9,8 @@ import {
   fetchServerDebridCapability,
   getCachedServerDebrid,
   getDebridProviderMeta,
+  fetchTorrentioDirect,
+  mergeAndDedupeTorrents,
   type ActiveDebridProvider,
   type TorrentItem,
 } from '@/hooks/useTorrentSources';
@@ -385,8 +387,27 @@ export function useSourceState({
         signal: makeTimeoutSignal(controller.signal, 4000),
       });
       if (!res.ok || cancelled) return [];
-      const data = (await res.json().catch(() => null)) as { sources?: TorrentItem[] } | null;
-      return rankAutoTorrents(data?.sources || [], playerPrefs.defaultQuality).slice(
+      const data = (await res.json().catch(() => null)) as {
+        imdbId?: string | null;
+        sources?: TorrentItem[];
+        activeProviders?: string[];
+      } | null;
+
+      let sources = Array.isArray(data?.sources) ? data.sources : [];
+      const activeProviders = Array.isArray(data?.activeProviders) ? data.activeProviders : [];
+      if (data?.imdbId && !activeProviders.includes('Torrentio') && !cancelled) {
+        const directTorrentio = await fetchTorrentioDirect(
+          data.imdbId,
+          type,
+          Number(season),
+          Number(episode)
+        );
+        if (directTorrentio.length > 0 && !cancelled) {
+          sources = mergeAndDedupeTorrents(sources, directTorrentio);
+        }
+      }
+
+      return rankAutoTorrents(sources, playerPrefs.defaultQuality).slice(
         0,
         MAX_AUTO_TORRENT_CANDIDATES
       );
