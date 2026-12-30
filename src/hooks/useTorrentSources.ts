@@ -8,6 +8,8 @@ export interface TorrentItem {
   quality: '4K' | '1080p' | '720p' | '480p' | 'SD';
   size: string;
   seeders: number;
+  webrtcSeeders?: number;
+  webrtcPeers?: number;
   provider: string;
   codec: string;
   fileIdx?: number;
@@ -165,11 +167,8 @@ const TORRENTIO_TRACKER_QUERY = [
   'udp://open.stealth.si:80/announce',
   'udp://exodus.desync.com:6969/announce',
   'wss://tracker.openwebtorrent.com',
-  'wss://tracker.btorrent.xyz',
   'wss://tracker.webtorrent.dev',
-  'wss://tracker.files.fm:7073/announce',
   'wss://tracker.novage.com.ua:443/announce',
-  'wss://tracker.ghostchu-services.top:443/announce',
 ]
   .map((t) => `&tr=${encodeURIComponent(t)}`)
   .join('');
@@ -266,6 +265,9 @@ export function mergeAndDedupeTorrents(
       return;
     }
 
+    const webrtcSeeders = Math.max(existing.webrtcSeeders || 0, normalized.webrtcSeeders || 0);
+    const webrtcPeers = Math.max(existing.webrtcPeers || 0, normalized.webrtcPeers || 0);
+
     const preferIncoming =
       normalized.seeders > existing.seeders ||
       (normalized.seeders === existing.seeders &&
@@ -278,13 +280,17 @@ export function mergeAndDedupeTorrents(
         size: normalized.size || existing.size,
         codec: normalized.codec || existing.codec,
         fileIdx: normalized.fileIdx ?? existing.fileIdx,
+        webrtcSeeders,
+        webrtcPeers,
       });
-    } else if (!existing.size || !existing.codec || existing.fileIdx === undefined) {
+    } else {
       byHash.set(key, {
         ...existing,
         size: existing.size || normalized.size,
         codec: existing.codec || normalized.codec,
         fileIdx: existing.fileIdx ?? normalized.fileIdx,
+        webrtcSeeders,
+        webrtcPeers,
       });
     }
   };

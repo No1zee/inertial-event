@@ -207,19 +207,10 @@ export default function NativePlayer({
             selectedAudioTrackIndex ?? undefined
           );
 
-          // Decouple metadata from engine start to prevent hanging on slow metadata
-          getMetadata(src).then(meta => {
-            if (isMounted && lastStartedMagnetRef.current === src && meta) {
-              setMetadata(meta);
-            }
-          }).catch(err => {
-            console.warn('[NativePlayer] Metadata fetch failed:', err);
-          });
-
           const timeoutPromise = new Promise<never>((_, reject) => {
             handshakeTimer = setTimeout(() => {
               reject(new Error('Torrent handshake timed out'));
-            }, 15000);
+            }, 20000);
           });
 
           const streamUrl = await Promise.race([enginePromise, timeoutPromise]);
@@ -237,6 +228,16 @@ export default function NativePlayer({
               }
               setActualSrc(streamUrl);
               setIsTorrentStarting(false);
+
+              getMetadata(src)
+                .then((meta) => {
+                  if (isMounted && lastStartedMagnetRef.current === src && meta) {
+                    setMetadata(meta);
+                  }
+                })
+                .catch((err) => {
+                  console.warn('[NativePlayer] Metadata fetch failed:', err);
+                });
             } else {
               setIsTorrentStarting(false);
               aegisShield.setMonitoringEnabled(true);
@@ -348,6 +349,18 @@ export default function NativePlayer({
     });
   }, [contentId, type, title, poster, season, episode, genres, addToWatchHistory]);
 
+  const isWebTorrentSwStream = actualSrc.startsWith('/webtorrent/');
+  const resolvedMediaSrc = !actualSrc
+    ? ''
+    : isWebTorrentSwStream
+      ? {
+          src: actualSrc,
+          type: (actualSrc.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4') as
+            | 'video/webm'
+            | 'video/mp4',
+        }
+      : actualSrc;
+
   return (
     <div
       className="w-full h-full bg-black relative overflow-hidden flex items-center justify-center group max-h-screen min-h-0"
@@ -356,12 +369,12 @@ export default function NativePlayer({
     >
       <MediaPlayer
         ref={playerRef}
-        src={actualSrc}
+        src={resolvedMediaSrc}
         className={cn(
           "w-full h-full bg-black overflow-hidden [&_video]:max-h-full [&_video]:max-w-full [&_video]:object-contain transition-all duration-700",
           visualBoost && "brightness-110 contrast-110 saturate-[1.1]"
         )}
-        crossOrigin="anonymous"
+        crossOrigin={isWebTorrentSwStream ? undefined : 'anonymous'}
         autoPlay
         onCanPlay={() => {
           const latency = Date.now() - handshakeStartTime.current;

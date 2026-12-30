@@ -29,11 +29,8 @@ export interface StartBrowserTorrentResult {
 
 export const WEBRTC_TRACKERS: string[] = [
   'wss://tracker.openwebtorrent.com',
-  'wss://tracker.btorrent.xyz',
   'wss://tracker.webtorrent.dev',
-  'wss://tracker.files.fm:7073/announce',
   'wss://tracker.novage.com.ua:443/announce',
-  'wss://tracker.ghostchu-services.top:443/announce',
 ];
 
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mkv|avi|mov)$/i;
@@ -279,8 +276,8 @@ export async function startBrowserTorrent({
   episode,
   fileIndex = null,
   onStatus,
-  noPeerTimeoutMs = 6500,
-  readyTimeoutMs = 14000,
+  noPeerTimeoutMs = 9000,
+  readyTimeoutMs = 18000,
 }: StartBrowserTorrentOptions): Promise<StartBrowserTorrentResult> {
   if (!isBrowserWebTorrentSupported()) {
     throw new Error('Browser WebTorrent P2P is not supported in this environment');

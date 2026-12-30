@@ -422,6 +422,7 @@ export function VidlinkPlayer({
                 subTitle={type !== 'movie' ? `S${season} E${episode}` : undefined}
                 type={type}
                 season={String(season)}
+                episode={String(episode)}
                 key={`${tmdbId}-${season}-${episode}`}
                 seasons={content?.seasonsList}
                 initialTime={initialProgress}

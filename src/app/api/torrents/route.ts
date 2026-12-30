@@ -2,18 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 
 export const dynamic = 'force-dynamic';
 
+const LIVE_WEBRTC_TRACKERS = [
+  'wss://tracker.openwebtorrent.com',
+  'wss://tracker.webtorrent.dev',
+  'wss://tracker.novage.com.ua:443/announce',
+];
+
 const TRACKERS = [
   'udp://tracker.opentrackr.org:1337/announce',
   'udp://open.demonii.com:1337/announce',
   'udp://tracker.openbittorrent.com:80/announce',
   'udp://open.stealth.si:80/announce',
   'udp://exodus.desync.com:6969/announce',
-  'wss://tracker.openwebtorrent.com',
-  'wss://tracker.btorrent.xyz',
-  'wss://tracker.webtorrent.dev',
-  'wss://tracker.files.fm:7073/announce',
-  'wss://tracker.novage.com.ua:443/announce',
-  'wss://tracker.ghostchu-services.top:443/announce',
+  ...LIVE_WEBRTC_TRACKERS,
 ];
 
 const TRACKER_QUERY = TRACKERS.map((t) => `&tr=${encodeURIComponent(t)}`).join('');
@@ -37,6 +38,8 @@ export interface TorrentSourceDTO {
   quality: '4K' | '1080p' | '720p' | '480p' | 'SD';
   size: string;
   seeders: number;
+  webrtcSeeders?: number;
+  webrtcPeers?: number;
   provider: string;
   codec: string;
   fileIdx?: number;
@@ -514,6 +517,105 @@ function detectServerDebridProvider(): ServerDebridProvider | null {
   return null;
 }
 
+async function scrapeSingleWebRtcTracker(
+  trackerUrl: string,
+  hashes: string[],
+  timeoutMs: number
+): Promise<Map<string, { complete: number; incomplete: number }>> {
+  const counts = new Map<string, { complete: number; incomplete: number }>();
+  if (hashes.length === 0 || typeof WebSocket === 'undefined') return counts;
+
+  return new Promise((resolve) => {
+    let done = false;
+    let ws: WebSocket | null = null;
+
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        ws?.close();
+      } catch {
+        // Ignore close errors
+      }
+      resolve(counts);
+    };
+
+    const timer = setTimeout(finish, timeoutMs);
+
+    try {
+      ws = new WebSocket(trackerUrl);
+      ws.onopen = () => {
+        if (done || !ws) return;
+        try {
+          ws.send(
+            JSON.stringify({
+              action: 'scrape',
+              info_hash: hashes.map((h) => Buffer.from(h, 'hex').toString('binary')),
+            })
+          );
+        } catch {
+          finish();
+        }
+      };
+      ws.onmessage = (event) => {
+        try {
+          const parsed = JSON.parse(String(event.data));
+          const files = parsed?.files;
+          if (files && typeof files === 'object') {
+            for (const [binHash, stats] of Object.entries<any>(files)) {
+              const hex = Buffer.from(binHash, 'binary').toString('hex').toLowerCase();
+              if (HEX_40_RE.test(hex)) {
+                counts.set(hex, {
+                  complete: Number(stats?.complete) || 0,
+                  incomplete: Number(stats?.incomplete) || 0,
+                });
+              }
+            }
+          }
+        } catch {
+          // Ignore malformed tracker response
+        }
+        finish();
+      };
+      ws.onerror = () => finish();
+    } catch {
+      finish();
+    }
+  });
+}
+
+async function enrichWithWebRtcCounts(sources: TorrentSourceDTO[]): Promise<TorrentSourceDTO[]> {
+  if (sources.length === 0) return sources;
+  const hashes = sources.map((s) => s.infoHash);
+  const scrapeTrackers = LIVE_WEBRTC_TRACKERS.slice(0, 2);
+
+  const settled = await Promise.allSettled(
+    scrapeTrackers.map((tracker) => scrapeSingleWebRtcTracker(tracker, hashes, 3200))
+  );
+
+  const merged = new Map<string, { seeders: number; peers: number }>();
+  for (const res of settled) {
+    if (res.status !== 'fulfilled') continue;
+    for (const [hash, stats] of res.value.entries()) {
+      const prev = merged.get(hash) || { seeders: 0, peers: 0 };
+      merged.set(hash, {
+        seeders: Math.max(prev.seeders, stats.complete),
+        peers: Math.max(prev.peers, stats.complete + stats.incomplete),
+      });
+    }
+  }
+
+  return sources.map((item) => {
+    const stats = merged.get(item.infoHash);
+    return {
+      ...item,
+      webrtcSeeders: stats?.seeders ?? 0,
+      webrtcPeers: stats?.peers ?? 0,
+    };
+  });
+}
+
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const serverDebrid = detectServerDebridProvider();
@@ -613,9 +715,11 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const sources = Array.from(byHash.values())
+  const topSources = Array.from(byHash.values())
     .sort((a, b) => getScore(b) - getScore(a))
     .slice(0, 30);
+
+  const sources = await enrichWithWebRtcCounts(topSources);
 
   return NextResponse.json(
     { imdbId, sources, serverDebrid, activeProviders },

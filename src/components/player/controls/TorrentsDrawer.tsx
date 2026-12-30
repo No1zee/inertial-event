@@ -75,9 +75,15 @@ export function TorrentsDrawer({
   const draftMeta = getDebridProviderMeta(draftProvider);
 
   const filteredTorrents = useMemo(() => {
-    if (qualityFilter === 'ALL') return torrents;
-    return torrents.filter((t) => t.quality === qualityFilter);
-  }, [torrents, qualityFilter]);
+    const base =
+      qualityFilter === 'ALL' ? torrents : torrents.filter((t) => t.quality === qualityFilter);
+    if (!canBrowserP2P || hasDebrid) return base;
+    return [...base].sort((a, b) => {
+      const aRtc = (a.webrtcSeeders || 0) * 10 + (a.webrtcPeers || 0);
+      const bRtc = (b.webrtcSeeders || 0) * 10 + (b.webrtcPeers || 0);
+      return bRtc - aRtc;
+    });
+  }, [torrents, qualityFilter, canBrowserP2P, hasDebrid]);
 
   if (!show) return null;
 
@@ -468,6 +474,11 @@ export function TorrentsDrawer({
                         <span className="px-2 py-0.5 rounded-md bg-white/5 text-zinc-400 text-[10px] font-medium">
                           {torrent.provider}
                         </span>
+                        {((torrent.webrtcSeeders || 0) > 0 || (torrent.webrtcPeers || 0) > 0) && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 text-[10px] font-semibold">
+                            Web P2P · {torrent.webrtcSeeders || torrent.webrtcPeers}
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-xs font-medium text-white line-clamp-2 break-words">

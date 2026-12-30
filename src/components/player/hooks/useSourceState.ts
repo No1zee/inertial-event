@@ -108,6 +108,55 @@ export function pickBestAutoTorrent(
   return rankAutoTorrents(torrents, preferredQuality)[0] || null;
 }
 
+export function rankBrowserP2PTorrents(
+  torrents: TorrentItem[],
+  preferredQuality: string
+): TorrentItem[] {
+  if (!torrents || torrents.length === 0) return [];
+
+  const withWebRtc = torrents.filter(
+    (t) => (t.webrtcSeeders || 0) > 0 || (t.webrtcPeers || 0) > 0
+  );
+  if (withWebRtc.length === 0) return [];
+
+  const qualityOrder =
+    preferredQuality === '4k'
+      ? ['4K', '1080p', '720p', '480p', 'SD']
+      : preferredQuality === '720p'
+        ? ['720p', '1080p', '480p', 'SD', '4K']
+        : ['1080p', '720p', '4K', '480p', 'SD'];
+
+  const rankQuality = (quality: string) => {
+    const idx = qualityOrder.indexOf(quality);
+    return idx === -1 ? qualityOrder.length : idx;
+  };
+
+  return [...withWebRtc].sort((a, b) => {
+    // 1. Prefer complete WebRTC seeders over leecher-only swarms
+    const aHasSeed = (a.webrtcSeeders || 0) > 0 ? 0 : 1;
+    const bHasSeed = (b.webrtcSeeders || 0) > 0 ? 0 : 1;
+    if (aHasSeed !== bHasSeed) return aHasSeed - bHasSeed;
+
+    // 2. Strongly prefer browser-native H.264/MP4 over HEVC/DV
+    const aHevc = isHevcOrDvOnly(a) ? 1 : 0;
+    const bHevc = isHevcOrDvOnly(b) ? 1 : 0;
+    if (aHevc !== bHevc) return aHevc - bHevc;
+
+    // 3. Preferred resolution
+    const qDiff = rankQuality(a.quality) - rankQuality(b.quality);
+    if (qDiff !== 0) return qDiff;
+
+    // 4. Higher WebRTC seeder / peer counts
+    const seedDiff = (b.webrtcSeeders || 0) - (a.webrtcSeeders || 0);
+    if (seedDiff !== 0) return seedDiff;
+
+    const peerDiff = (b.webrtcPeers || 0) - (a.webrtcPeers || 0);
+    if (peerDiff !== 0) return peerDiff;
+
+    return (b.seeders || 0) - (a.seeders || 0);
+  });
+}
+
 function isNativeSourceItem(source: SourceItem): boolean {
   return (
     ['hls', 'mp4', 'torrent', 'magnet', 'yts', 'webtorrent'].includes(source.type) ||
@@ -387,7 +436,7 @@ export function useSourceState({
         episode: String(episode),
       });
       const res = await fetch(`/api/torrents?${params.toString()}`, {
-        signal: makeTimeoutSignal(controller.signal, 4000),
+        signal: makeTimeoutSignal(controller.signal, 7000),
       });
       if (!res.ok || cancelled) return [];
       const data = (await res.json().catch(() => null)) as {
@@ -410,10 +459,7 @@ export function useSourceState({
         }
       }
 
-      return rankAutoTorrents(sources, playerPrefs.defaultQuality).slice(
-        0,
-        MAX_AUTO_TORRENT_CANDIDATES
-      );
+      return rankAutoTorrents(sources, playerPrefs.defaultQuality);
     };
 
     const runElectronTorrentFirst = async () => {
@@ -456,7 +502,9 @@ export function useSourceState({
         if (cancelled) return;
 
         const rankedTorrents =
-          torrentsResult.status === 'fulfilled' ? torrentsResult.value : [];
+          torrentsResult.status === 'fulfilled'
+            ? torrentsResult.value.slice(0, MAX_AUTO_TORRENT_CANDIDATES)
+            : [];
         const torrentItems: SourceItem[] = rankedTorrents.map((t) => ({
           url: t.magnet,
           type: 'magnet',
@@ -520,15 +568,15 @@ export function useSourceState({
 
       setIsAutoResolvingDirect(true);
       try {
-        const candidates = await lookupRankedTorrents();
-        if (candidates.length === 0 || cancelled) return;
+        const allCandidates = await lookupRankedTorrents();
+        if (allCandidates.length === 0 || cancelled) return;
 
         // 1. Try instant cached Debrid stream first if configured
         if (effectiveProvider) {
           const totalBudgetDeadline = Date.now() + 9000;
           const providerLabel = getDebridProviderMeta(effectiveProvider)?.label || effectiveProvider;
 
-          for (const candidate of candidates) {
+          for (const candidate of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
             if (cancelled) return;
             const remainingMs = totalBudgetDeadline - Date.now();
             if (remainingMs <= 500) break;
@@ -582,17 +630,25 @@ export function useSourceState({
           }
         }
 
-        // 2. Fall through to direct Browser WebTorrent P2P (top 2 ranked H.264/MP4 candidates)
+        // 2. Fall through to direct Browser WebTorrent P2P using ONLY confirmed WebRTC-seeded torrents
+        // (avoids 13s dead waits when 0 of the 30 torrents have WebRTC peers)
         if (!cancelled && canBrowserP2P) {
-          const p2pItems: SourceItem[] = candidates.slice(0, 2).map((t) => ({
-            url: t.magnet,
-            type: 'magnet',
-            quality: t.quality,
-            provider: `${t.provider} Web P2P · ${t.quality}`,
-            size: t.size,
-            seeders: String(t.seeders || 0),
-          }));
-          applyNativeList(p2pItems);
+          const webRtcCandidates = rankBrowserP2PTorrents(
+            allCandidates,
+            playerPrefs.defaultQuality
+          ).slice(0, 2);
+
+          if (webRtcCandidates.length > 0) {
+            const p2pItems: SourceItem[] = webRtcCandidates.map((t) => ({
+              url: t.magnet,
+              type: 'magnet',
+              quality: t.quality,
+              provider: `${t.provider} Web P2P · ${t.quality}`,
+              size: t.size,
+              seeders: String(t.webrtcSeeders || t.webrtcPeers || t.seeders || 0),
+            }));
+            applyNativeList(p2pItems);
+          }
         }
       } catch {
         // Silent fallback to instant embed server
