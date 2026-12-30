@@ -171,8 +171,9 @@ function makeTimeoutSignal(baseSignal: AbortSignal, ms: number): AbortSignal {
     : timeout;
 }
 
-const MAX_AUTO_TORRENT_CANDIDATES = 3;
-const MAX_NATIVE_FAILOVER_RETRIES = 2;
+export const TORRENTS_ONLY_MODE = true;
+const MAX_AUTO_TORRENT_CANDIDATES = 5;
+const MAX_NATIVE_FAILOVER_RETRIES = 4;
 
 export function useSourceState({
   tmdbId,
@@ -205,6 +206,7 @@ export function useSourceState({
 
   const shouldHoldForTorrentFirst = () => {
     if (typeof window === 'undefined' || initialSource) return false;
+    if (TORRENTS_ONLY_MODE) return true;
     if (!preferTorrentsRef.current) return false;
     if (window.electron) return true;
     const debrid = readDebridConfig();
@@ -215,6 +217,7 @@ export function useSourceState({
 
   const [isAutoResolvingDirect, setIsAutoResolvingDirect] = useState<boolean>(() => {
     if (typeof window === 'undefined' || initialSource) return false;
+    if (TORRENTS_ONLY_MODE) return true;
     if (!playerPrefs.preferTorrents) return false;
     if (window.electron) return true;
     const debrid = readDebridConfig();
@@ -236,6 +239,8 @@ export function useSourceState({
   );
   const [selectedEmbedUrl, setSelectedEmbedUrl] = useState<string | null>(null);
   const [hasFailedNative, setHasFailedNative] = useState<boolean>(false);
+  const [lastNativeError, setLastNativeError] = useState<string | null>(null);
+  const [torrentRetryNonce, setTorrentRetryNonce] = useState<number>(0);
 
   const effectiveSource: StreamingSource = useMemo(
     () => SOURCES.find((s) => s.id === sessionSourceId) || SOURCES[0],
@@ -260,6 +265,7 @@ export function useSourceState({
     }
     setBackendSources([]);
     setHasFailedNative(false);
+    setLastNativeError(null);
     setAnimeEndpoint(null);
     setIsAutoResolvingDirect(shouldHoldForTorrentFirst());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -631,12 +637,12 @@ export function useSourceState({
         }
 
         // 2. Fall through to direct Browser WebTorrent P2P using ONLY confirmed WebRTC-seeded torrents
-        // (avoids 13s dead waits when 0 of the 30 torrents have WebRTC peers)
+        // (avoids dead waits when 0 of the 30 torrents have WebRTC peers)
         if (!cancelled && canBrowserP2P) {
           const webRtcCandidates = rankBrowserP2PTorrents(
             allCandidates,
             playerPrefs.defaultQuality
-          ).slice(0, 2);
+          ).slice(0, MAX_AUTO_TORRENT_CANDIDATES);
 
           if (webRtcCandidates.length > 0) {
             const p2pItems: SourceItem[] = webRtcCandidates.map((t) => ({
@@ -647,11 +653,20 @@ export function useSourceState({
               size: t.size,
               seeders: String(t.webrtcSeeders || t.webrtcPeers || t.seeders || 0),
             }));
+            setLastNativeError(null);
             applyNativeList(p2pItems);
+          } else if (TORRENTS_ONLY_MODE) {
+            setLastNativeError(
+              'None of the indexed torrents for this title have active WebRTC browser peers right now. Try a popular movie or open Choose Torrent (T).'
+            );
           }
         }
-      } catch {
-        // Silent fallback to instant embed server
+      } catch (err) {
+        if (TORRENTS_ONLY_MODE && !cancelled) {
+          setLastNativeError(
+            err instanceof Error ? err.message : 'Failed to look up torrent sources.'
+          );
+        }
       } finally {
         if (!cancelled) {
           setIsAutoResolvingDirect(false);
@@ -680,6 +695,7 @@ export function useSourceState({
     playerPrefs.defaultQuality,
     playerPrefs.audioLanguage,
     globalPrefs.av1MasterStream,
+    torrentRetryNonce,
   ]);
 
   // Preload next episode in Electron mode when >80% complete
@@ -722,6 +738,7 @@ export function useSourceState({
         });
         updateMediaSource(source.url);
         setHasFailedNative(false);
+        setLastNativeError(null);
       } else {
         setActiveSourceUrl('');
         setSelectedEmbedUrl(source.url);
@@ -753,7 +770,7 @@ export function useSourceState({
   }, []);
 
   const triggerAutoFailover = useCallback(() => {
-    if (!playerPrefs.autoFailover) return false;
+    if (TORRENTS_ONLY_MODE || !playerPrefs.autoFailover) return false;
     const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
     const maxAttempts = isElectron ? 3 : 2;
     if (failoverAttemptRef.current >= maxAttempts) {
@@ -768,11 +785,19 @@ export function useSourceState({
   const handleNativeError = useCallback(
     (error: unknown) => {
       console.warn('[NovaStream] Native source error:', error);
+      const errorMsg =
+        error instanceof Error
+          ? error.message
+          : typeof error === 'string'
+            ? error
+            : 'Torrent stream failed to start.';
 
       const currentIdx = allSources.findIndex((s) => s.url === activeSourceUrl);
       const nextSource = currentIdx >= 0 ? allSources[currentIdx + 1] : undefined;
       const maxRetries =
-        typeof window !== 'undefined' && window.electron ? MAX_NATIVE_FAILOVER_RETRIES : 1;
+        TORRENTS_ONLY_MODE || (typeof window !== 'undefined' && window.electron)
+          ? MAX_NATIVE_FAILOVER_RETRIES
+          : 1;
 
       if (
         nextSource &&
@@ -784,17 +809,31 @@ export function useSourceState({
         return false;
       }
 
-      // Fall back cleanly to effective embed source with auto-failover intact
+      // Exhausted native torrent candidates
       setDirectResult(null);
       setActiveSourceUrl('');
       setSelectedEmbedUrl(null);
       failoverAttemptRef.current = 0;
       setFailoverAttempt(0);
+      setLastNativeError(errorMsg);
       setHasFailedNative(true);
       return true;
     },
     [allSources, activeSourceUrl, activateSource]
   );
+
+  const retryTorrents = useCallback(() => {
+    nativeFailoverCountRef.current = 0;
+    failoverAttemptRef.current = 0;
+    setFailoverAttempt(0);
+    setDirectResult(null);
+    setActiveSourceUrl('');
+    setSelectedEmbedUrl(null);
+    setHasFailedNative(false);
+    setLastNativeError(null);
+    setIsAutoResolvingDirect(true);
+    setTorrentRetryNonce((n) => n + 1);
+  }, []);
 
   // Session-scoped source events (never mutate persistent preferred server in Settings)
   useEffect(() => {
@@ -851,6 +890,8 @@ export function useSourceState({
     activeSourceUrl,
     isFetchingMalId: false,
     hasFailedNative,
+    lastNativeError,
+    retryTorrents,
     isSearchingSources: isAutoResolvingDirect,
     isYouTubeSource,
     handleSourceSelect,

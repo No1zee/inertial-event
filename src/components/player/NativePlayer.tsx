@@ -209,8 +209,8 @@ export default function NativePlayer({
 
           const timeoutPromise = new Promise<never>((_, reject) => {
             handshakeTimer = setTimeout(() => {
-              reject(new Error('Torrent handshake timed out'));
-            }, 20000);
+              reject(new Error('Torrent handshake timed out (28s)'));
+            }, 28000);
           });
 
           const streamUrl = await Promise.race([enginePromise, timeoutPromise]);
@@ -472,14 +472,14 @@ export default function NativePlayer({
           <p className="text-sm text-zinc-300 mt-4 tabular-nums">
             {torrentStatus && torrentStatus.peers > 0
               ? `Connected to ${torrentStatus.peers} peer${torrentStatus.peers === 1 ? '' : 's'} · ${(torrentStatus.downloadSpeed / (1024 * 1024)).toFixed(2)} MB/s`
-              : 'Connecting to P2P torrent swarm...'}
+              : torrentStatus?.message || 'Connecting to P2P torrent swarm...'}
           </p>
           <button
             type="button"
-            onClick={() => reportFatalOnce(new Error('User skipped P2P'))}
+            onClick={() => reportFatalOnce(new Error('User skipped to next torrent'))}
             className="mt-6 px-4 py-2 rounded-sm border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-300 hover:text-white transition-colors"
           >
-            Use streaming server instead
+            Try next torrent
           </button>
         </div>
       )}

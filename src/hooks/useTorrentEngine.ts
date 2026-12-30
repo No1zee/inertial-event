@@ -12,6 +12,7 @@ export interface TorrentStatus {
   uploadSpeed: number;
   peers: number;
   timeRemaining: number;
+  message?: string;
 }
 
 export const useTorrentEngine = () => {
@@ -27,8 +28,7 @@ export const useTorrentEngine = () => {
 
     if (!window.electron || !window.electron.ipcRenderer) {
       if (!isBrowserWebTorrentSupported()) {
-        console.warn('[AG] Torrent playback is not supported in this browser.');
-        return null;
+        throw new Error('Browser WebTorrent P2P is not supported in this browser.');
       }
 
       setLoading(true);
@@ -57,11 +57,12 @@ export const useTorrentEngine = () => {
         return result.streamUrl;
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Browser WebTorrent failed to start';
-        if (requestId === lastRequestRef.current && !message.includes('superseded')) {
-          setError(message);
-          setLoading(false);
+        if (message.includes('superseded') || requestId !== lastRequestRef.current) {
+          return null;
         }
-        return null;
+        setError(message);
+        setLoading(false);
+        throw err instanceof Error ? err : new Error(message);
       }
     }
     

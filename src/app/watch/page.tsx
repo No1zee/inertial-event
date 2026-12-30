@@ -131,9 +131,15 @@ function WatchContent() {
       }
     };
 
+    const handleOpenTorrents = () => {
+      setShowTorrents(true);
+      handleActivity();
+    };
+
     window.addEventListener('mousemove', handleActivity);
     window.addEventListener('keydown', handleKeyDown);
     window.addEventListener('AG_WAKE', handleActivity as EventListener);
+    window.addEventListener('AG_OPEN_TORRENTS', handleOpenTorrents);
 
     handleActivity();
 
@@ -141,6 +147,7 @@ function WatchContent() {
       window.removeEventListener('mousemove', handleActivity);
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('AG_WAKE', handleActivity as EventListener);
+      window.removeEventListener('AG_OPEN_TORRENTS', handleOpenTorrents);
       if (uiTimeoutRef.current) clearTimeout(uiTimeoutRef.current);
     };
   }, [handleBack, type]);

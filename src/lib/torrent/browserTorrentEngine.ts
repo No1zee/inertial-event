@@ -4,6 +4,7 @@ export interface BrowserTorrentStatus {
   uploadSpeed: number;
   peers: number;
   timeRemaining: number;
+  message?: string;
 }
 
 export interface BrowserTorrentFileMeta {
@@ -31,6 +32,12 @@ export const WEBRTC_TRACKERS: string[] = [
   'wss://tracker.openwebtorrent.com',
   'wss://tracker.webtorrent.dev',
   'wss://tracker.novage.com.ua:443/announce',
+];
+
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:global.stun.twilio.com:3478' },
 ];
 
 const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mkv|avi|mov)$/i;
@@ -150,6 +157,9 @@ async function ensureClient(): Promise<any> {
     const client = new WebTorrent({
       tracker: {
         announce: WEBRTC_TRACKERS,
+        rtcConfig: {
+          iceServers: ICE_SERVERS,
+        },
       },
     });
 
@@ -196,12 +206,31 @@ function selectTargetTorrentFile(
 ): any | null {
   if (!Array.isArray(files) || files.length === 0) return null;
 
-  if (typeof fileIndex === 'number' && fileIndex >= 0 && fileIndex < files.length) {
+  const isVideoFile = (f: any) => VIDEO_EXT_RE.test(String(f?.name || f?.path || ''));
+
+  if (
+    typeof fileIndex === 'number' &&
+    fileIndex >= 0 &&
+    fileIndex < files.length &&
+    isVideoFile(files[fileIndex])
+  ) {
     return files[fileIndex];
   }
 
-  const videoFiles = files.filter((f) => VIDEO_EXT_RE.test(String(f?.name || '')));
-  let pool = videoFiles.length > 0 ? videoFiles : files;
+  const videoFiles = files.filter(isVideoFile);
+  if (videoFiles.length === 0) {
+    // Reject promo/fake torrents that only contain .jpg/.txt/.nfo files
+    return null;
+  }
+
+  // Filter out tiny sample clips (< 5 MB) when larger video files exist
+  const MIN_MAIN_VIDEO_BYTES = 5 * 1024 * 1024;
+  const nonSamples = videoFiles.filter(
+    (f) =>
+      (Number(f?.length) || 0) >= MIN_MAIN_VIDEO_BYTES &&
+      !/\bsample\b/i.test(String(f?.name || ''))
+  );
+  let pool = nonSamples.length > 0 ? nonSamples : videoFiles;
 
   if (
     typeof season === 'number' &&
@@ -217,7 +246,7 @@ function selectTargetTorrentFile(
     }
   }
 
-  const nativeMatches = pool.filter((f) => BROWSER_NATIVE_EXT_RE.test(String(f?.name || '')));
+  const nativeMatches = pool.filter((f) => BROWSER_NATIVE_EXT_RE.test(String(f?.name || f?.path || '')));
   const rankedPool = nativeMatches.length > 0 ? nativeMatches : pool;
 
   return [...rankedPool].sort((a, b) => (Number(b?.length) || 0) - (Number(a?.length) || 0))[0] || null;
@@ -276,12 +305,21 @@ export async function startBrowserTorrent({
   episode,
   fileIndex = null,
   onStatus,
-  noPeerTimeoutMs = 9000,
-  readyTimeoutMs = 18000,
+  noPeerTimeoutMs = 15000,
+  readyTimeoutMs = 25000,
 }: StartBrowserTorrentOptions): Promise<StartBrowserTorrentResult> {
   if (!isBrowserWebTorrentSupported()) {
     throw new Error('Browser WebTorrent P2P is not supported in this environment');
   }
+
+  onStatus?.({
+    progress: 0,
+    downloadSpeed: 0,
+    uploadSpeed: 0,
+    peers: 0,
+    timeRemaining: 0,
+    message: 'Initializing browser WebTorrent & Service Worker...',
+  });
 
   await stopBrowserTorrent();
   const runId = activeRunId;
@@ -295,6 +333,7 @@ export async function startBrowserTorrent({
     let settled = false;
     let noPeerTimer: ReturnType<typeof setTimeout> | null = null;
     let readyTimer: ReturnType<typeof setTimeout> | null = null;
+    let phaseMessage = 'Announcing to WebRTC trackers...';
 
     const cleanupTimers = () => {
       if (noPeerTimer) {
@@ -345,8 +384,11 @@ export async function startBrowserTorrent({
         uploadSpeed: Number(torrent.uploadSpeed) || 0,
         peers: Number(torrent.numPeers) || 0,
         timeRemaining: Number(torrent.timeRemaining) || 0,
+        message: phaseMessage,
       });
     };
+
+    emitStatus();
 
     clearStatusTimer();
     activeStatusTimer = setInterval(() => {
@@ -357,17 +399,36 @@ export async function startBrowserTorrent({
       emitStatus();
     }, 500);
 
-    // Fast no-peer watchdog so titles without WebRTC seeders fail over quickly
+    torrent.on('wire', () => {
+      phaseMessage = `Peer connected (${torrent.numPeers || 1}) · fetching torrent metadata...`;
+      emitStatus();
+    });
+
+    torrent.on('warning', (warn: unknown) => {
+      const msg = warn instanceof Error ? warn.message : String(warn || '');
+      if (msg) {
+        phaseMessage = msg.slice(0, 90);
+        emitStatus();
+      }
+    });
+
+    // No-peer watchdog
     noPeerTimer = setTimeout(() => {
       if (!torrent.ready && (Number(torrent.numPeers) || 0) === 0) {
-        failAndDestroy(new Error('No WebRTC peers available for this torrent'), torrent);
+        failAndDestroy(
+          new Error(`No WebRTC peers connected within ${Math.round(noPeerTimeoutMs / 1000)}s (${phaseMessage})`),
+          torrent
+        );
       }
     }, noPeerTimeoutMs);
 
     // Metadata ready watchdog
     readyTimer = setTimeout(() => {
       if (!torrent.ready) {
-        failAndDestroy(new Error('Browser torrent metadata timed out'), torrent);
+        failAndDestroy(
+          new Error(`Torrent metadata timed out (${torrent.numPeers || 0} peers · ${phaseMessage})`),
+          torrent
+        );
       }
     }, readyTimeoutMs);
 
