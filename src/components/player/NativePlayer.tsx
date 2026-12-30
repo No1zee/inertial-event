@@ -219,7 +219,7 @@ export default function NativePlayer({
           const timeoutPromise = new Promise<never>((_, reject) => {
             handshakeTimer = setTimeout(() => {
               reject(new Error('Torrent handshake timed out'));
-            }, 12000);
+            }, 15000);
           });
 
           const streamUrl = await Promise.race([enginePromise, timeoutPromise]);
@@ -444,6 +444,32 @@ export default function NativePlayer({
           updateHistory={updateHistory}
         />
       </MediaPlayer>
+
+      {isTorrentStarting && (
+        <div className="absolute inset-0 z-[150] bg-black/90 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-8 h-8 border-2 border-primary/25 border-t-primary rounded-full animate-spin mb-5" />
+          <h3 className="text-lg font-semibold tracking-tight text-white max-w-md truncate">
+            {title}
+          </h3>
+          {subTitle && (
+            <p className="text-xs font-medium text-zinc-400 uppercase tracking-widest mt-1">
+              {subTitle}
+            </p>
+          )}
+          <p className="text-sm text-zinc-300 mt-4 tabular-nums">
+            {torrentStatus && torrentStatus.peers > 0
+              ? `Connected to ${torrentStatus.peers} peer${torrentStatus.peers === 1 ? '' : 's'} · ${(torrentStatus.downloadSpeed / (1024 * 1024)).toFixed(2)} MB/s`
+              : 'Connecting to P2P torrent swarm...'}
+          </p>
+          <button
+            type="button"
+            onClick={() => reportFatalOnce(new Error('User skipped P2P'))}
+            className="mt-6 px-4 py-2 rounded-sm border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-300 hover:text-white transition-colors"
+          >
+            Use streaming server instead
+          </button>
+        </div>
+      )}
     </div>
   );
 }

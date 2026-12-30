@@ -1,5 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-
+import {
+  isBrowserWebTorrentSupported,
+  startBrowserTorrent,
+  stopBrowserTorrent,
+  getBrowserTorrentMetadata,
+} from '@/lib/torrent/browserTorrentEngine';
 
 export interface TorrentStatus {
   progress: number;
@@ -18,11 +23,47 @@ export const useTorrentEngine = () => {
   const MAX_RETRIES = 3;
 
   const startTorrent = useCallback(async (magnet: string, season?: number, episode?: number, bufferStrategy: string = 'standard', fileIndex: number | null = null, audioTrackIndex: number | null = null) => {
-    if (!window.electron || !window.electron.ipcRenderer) {
-      console.warn('[AG] Torrent playback is only available in the Desktop App.');
-      return null;
-    }
     const requestId = ++lastRequestRef.current;
+
+    if (!window.electron || !window.electron.ipcRenderer) {
+      if (!isBrowserWebTorrentSupported()) {
+        console.warn('[AG] Torrent playback is not supported in this browser.');
+        return null;
+      }
+
+      setLoading(true);
+      setError(null);
+      setStatus(null);
+      setRetryCount(0);
+
+      try {
+        const result = await startBrowserTorrent({
+          magnetUri: magnet,
+          season,
+          episode,
+          fileIndex,
+          onStatus: (nextStatus) => {
+            if (requestId === lastRequestRef.current) {
+              setStatus(nextStatus);
+            }
+          },
+        });
+
+        if (requestId !== lastRequestRef.current) {
+          return null;
+        }
+        setRetryCount(0);
+        setLoading(false);
+        return result.streamUrl;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Browser WebTorrent failed to start';
+        if (requestId === lastRequestRef.current && !message.includes('superseded')) {
+          setError(message);
+          setLoading(false);
+        }
+        return null;
+      }
+    }
     
     setLoading(true);
     setError(null);
@@ -94,7 +135,9 @@ export const useTorrentEngine = () => {
   }, []);
 
   const getMetadata = useCallback(async (magnet: string) => {
-    if (!window.electron || !window.electron.ipcRenderer) return null;
+    if (!window.electron || !window.electron.ipcRenderer) {
+      return getBrowserTorrentMetadata();
+    }
     try {
       const res = (await window.electron.ipcRenderer.invoke('torrent:get-metadata', magnet)) as { success: boolean; metadata: any };
       if (res.success) return res.metadata;
@@ -106,7 +149,12 @@ export const useTorrentEngine = () => {
   }, []);
 
   const stopTorrent = useCallback(async () => {
-    if (!window.electron || !window.electron.ipcRenderer) return;
+    if (!window.electron || !window.electron.ipcRenderer) {
+      await stopBrowserTorrent();
+      setStatus(null);
+      setRetryCount(0);
+      return;
+    }
     try {
       await window.electron.ipcRenderer.invoke('torrent:stop-stream');
       setStatus(null);

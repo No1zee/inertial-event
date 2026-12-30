@@ -14,6 +14,7 @@ import {
   type ActiveDebridProvider,
   type TorrentItem,
 } from '@/hooks/useTorrentSources';
+import { isBrowserWebTorrentSupported } from '@/lib/torrent/browserTorrentEngine';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import { Content } from '@/lib/types/content';
 
@@ -159,7 +160,8 @@ export function useSourceState({
     if (window.electron) return true;
     const debrid = readDebridConfig();
     if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
-    return Boolean(getCachedServerDebrid());
+    if (getCachedServerDebrid()) return true;
+    return isBrowserWebTorrentSupported();
   };
 
   const [isAutoResolvingDirect, setIsAutoResolvingDirect] = useState<boolean>(() => {
@@ -168,7 +170,8 @@ export function useSourceState({
     if (window.electron) return true;
     const debrid = readDebridConfig();
     if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
-    return Boolean(getCachedServerDebrid());
+    if (getCachedServerDebrid()) return true;
+    return isBrowserWebTorrentSupported();
   });
 
   const [animeEndpoint, setAnimeEndpoint] = useState<string | null>(null);
@@ -489,7 +492,7 @@ export function useSourceState({
       }
     };
 
-    const runWebDebridTorrentFirst = async () => {
+    const runWebTorrentFirst = async () => {
       if (!hasNumericId) {
         setIsAutoResolvingDirect(false);
         return;
@@ -508,7 +511,9 @@ export function useSourceState({
         if (cancelled) return;
       }
 
-      if (!effectiveProvider) {
+      const canBrowserP2P = isBrowserWebTorrentSupported();
+
+      if (!effectiveProvider && !canBrowserP2P) {
         setIsAutoResolvingDirect(false);
         return;
       }
@@ -518,60 +523,76 @@ export function useSourceState({
         const candidates = await lookupRankedTorrents();
         if (candidates.length === 0 || cancelled) return;
 
-        const totalBudgetDeadline = Date.now() + 9000;
-        const providerLabel = getDebridProviderMeta(effectiveProvider)?.label || effectiveProvider;
+        // 1. Try instant cached Debrid stream first if configured
+        if (effectiveProvider) {
+          const totalBudgetDeadline = Date.now() + 9000;
+          const providerLabel = getDebridProviderMeta(effectiveProvider)?.label || effectiveProvider;
 
-        for (const candidate of candidates) {
-          if (cancelled) return;
-          const remainingMs = totalBudgetDeadline - Date.now();
-          if (remainingMs <= 500) break;
+          for (const candidate of candidates) {
+            if (cancelled) return;
+            const remainingMs = totalBudgetDeadline - Date.now();
+            if (remainingMs <= 500) break;
 
-          const attemptTimeoutMs = Math.min(3500, remainingMs);
-          const headers: Record<string, string> = {
-            'Content-Type': 'application/json',
-          };
-          if (clientToken) {
-            headers['x-debrid-token'] = clientToken;
-          }
-
-          try {
-            const resolveRes = await fetch('/api/torrents/resolve', {
-              method: 'POST',
-              headers,
-              body: JSON.stringify({
-                infoHash: candidate.infoHash,
-                magnet: candidate.magnet,
-                provider: effectiveProvider,
-                fileIdx: candidate.fileIdx,
-                onlyIfCached: true,
-              }),
-              signal: makeTimeoutSignal(controller.signal, attemptTimeoutMs),
-            });
-
-            if (resolveRes.status === 401) {
-              // Invalid API key — stop probing immediately and fall back to embeds
-              break;
+            const attemptTimeoutMs = Math.min(3500, remainingMs);
+            const headers: Record<string, string> = {
+              'Content-Type': 'application/json',
+            };
+            if (clientToken) {
+              headers['x-debrid-token'] = clientToken;
             }
-            if (!resolveRes.ok || cancelled) continue;
 
-            const data = (await resolveRes.json().catch(() => null)) as {
-              status?: string;
-              url?: string;
-            } | null;
+            try {
+              const resolveRes = await fetch('/api/torrents/resolve', {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                  infoHash: candidate.infoHash,
+                  magnet: candidate.magnet,
+                  provider: effectiveProvider,
+                  fileIdx: candidate.fileIdx,
+                  onlyIfCached: true,
+                }),
+                signal: makeTimeoutSignal(controller.signal, attemptTimeoutMs),
+              });
 
-            if (!cancelled && data?.status === 'ready' && typeof data.url === 'string') {
-              const directItem: SourceItem = {
-                url: data.url,
-                type: 'mp4',
-                quality: candidate.quality,
-                provider: `${providerLabel} · ${candidate.quality}`,
-              };
-              applyNativeList([directItem]);
-              break;
+              if (resolveRes.status === 401) {
+                // Invalid API key — stop probing Debrid and fall through to Browser P2P / embeds
+                break;
+              }
+              if (!resolveRes.ok || cancelled) continue;
+
+              const data = (await resolveRes.json().catch(() => null)) as {
+                status?: string;
+                url?: string;
+              } | null;
+
+              if (!cancelled && data?.status === 'ready' && typeof data.url === 'string') {
+                const directItem: SourceItem = {
+                  url: data.url,
+                  type: 'mp4',
+                  quality: candidate.quality,
+                  provider: `${providerLabel} · ${candidate.quality}`,
+                };
+                applyNativeList([directItem]);
+                return;
+              }
+            } catch {
+              // Try next cached candidate within remaining budget
             }
-          } catch {
-            // Try next cached candidate within remaining budget
           }
+        }
+
+        // 2. Fall through to direct Browser WebTorrent P2P (top 2 ranked H.264/MP4 candidates)
+        if (!cancelled && canBrowserP2P) {
+          const p2pItems: SourceItem[] = candidates.slice(0, 2).map((t) => ({
+            url: t.magnet,
+            type: 'magnet',
+            quality: t.quality,
+            provider: `${t.provider} Web P2P · ${t.quality}`,
+            size: t.size,
+            seeders: String(t.seeders || 0),
+          }));
+          applyNativeList(p2pItems);
         }
       } catch {
         // Silent fallback to instant embed server
@@ -585,7 +606,7 @@ export function useSourceState({
     if (isElectron) {
       void runElectronTorrentFirst();
     } else {
-      void runWebDebridTorrentFirst();
+      void runWebTorrentFirst();
     }
 
     return () => {
@@ -694,11 +715,13 @@ export function useSourceState({
 
       const currentIdx = allSources.findIndex((s) => s.url === activeSourceUrl);
       const nextSource = currentIdx >= 0 ? allSources[currentIdx + 1] : undefined;
+      const maxRetries =
+        typeof window !== 'undefined' && window.electron ? MAX_NATIVE_FAILOVER_RETRIES : 1;
 
       if (
         nextSource &&
         isNativeSourceItem(nextSource) &&
-        nativeFailoverCountRef.current < MAX_NATIVE_FAILOVER_RETRIES
+        nativeFailoverCountRef.current < maxRetries
       ) {
         nativeFailoverCountRef.current += 1;
         activateSource(nextSource);

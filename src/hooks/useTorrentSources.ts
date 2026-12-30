@@ -164,6 +164,12 @@ const TORRENTIO_TRACKER_QUERY = [
   'udp://tracker.openbittorrent.com:80/announce',
   'udp://open.stealth.si:80/announce',
   'udp://exodus.desync.com:6969/announce',
+  'wss://tracker.openwebtorrent.com',
+  'wss://tracker.btorrent.xyz',
+  'wss://tracker.webtorrent.dev',
+  'wss://tracker.files.fm:7073/announce',
+  'wss://tracker.novage.com.ua:443/announce',
+  'wss://tracker.ghostchu-services.top:443/announce',
 ]
   .map((t) => `&tr=${encodeURIComponent(t)}`)
   .join('');

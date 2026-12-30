@@ -1,0 +1,428 @@
+export interface BrowserTorrentStatus {
+  progress: number;
+  downloadSpeed: number;
+  uploadSpeed: number;
+  peers: number;
+  timeRemaining: number;
+}
+
+export interface BrowserTorrentFileMeta {
+  index: number;
+  name: string;
+  length: number;
+}
+
+export interface StartBrowserTorrentOptions {
+  magnetUri: string;
+  season?: number;
+  episode?: number;
+  fileIndex?: number | null;
+  onStatus?: (status: BrowserTorrentStatus) => void;
+  noPeerTimeoutMs?: number;
+  readyTimeoutMs?: number;
+}
+
+export interface StartBrowserTorrentResult {
+  streamUrl: string;
+  files: BrowserTorrentFileMeta[];
+}
+
+export const WEBRTC_TRACKERS: string[] = [
+  'wss://tracker.openwebtorrent.com',
+  'wss://tracker.btorrent.xyz',
+  'wss://tracker.webtorrent.dev',
+  'wss://tracker.files.fm:7073/announce',
+  'wss://tracker.novage.com.ua:443/announce',
+  'wss://tracker.ghostchu-services.top:443/announce',
+];
+
+const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mkv|avi|mov)$/i;
+const BROWSER_NATIVE_EXT_RE = /\.(mp4|m4v|webm)$/i;
+
+declare global {
+  interface Window {
+    __NOVASTREAM_WEBTORRENT__?: any;
+  }
+}
+
+let clientInstance: any = null;
+let clientInitPromise: Promise<any> | null = null;
+let loaderPromise: Promise<any> | null = null;
+let activeTorrent: any = null;
+let activeStatusTimer: ReturnType<typeof setInterval> | null = null;
+let activeRunId = 0;
+let unloadBound = false;
+
+export function isBrowserWebTorrentSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    !window.electron &&
+    typeof RTCPeerConnection !== 'undefined' &&
+    'serviceWorker' in navigator
+  );
+}
+
+function loadWebTorrentClass(): Promise<any> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('WebTorrent is only available in the browser'));
+  }
+  if (window.__NOVASTREAM_WEBTORRENT__) {
+    return Promise.resolve(window.__NOVASTREAM_WEBTORRENT__);
+  }
+  if (loaderPromise) return loaderPromise;
+
+  loaderPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timeout = window.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('novastream:webtorrent-ready', handleReady);
+      loaderPromise = null;
+      reject(new Error('Timed out loading WebTorrent browser engine'));
+    }, 8000);
+
+    const handleReady = () => {
+      if (settled) return;
+      if (window.__NOVASTREAM_WEBTORRENT__) {
+        settled = true;
+        window.clearTimeout(timeout);
+        window.removeEventListener('novastream:webtorrent-ready', handleReady);
+        resolve(window.__NOVASTREAM_WEBTORRENT__);
+      }
+    };
+
+    window.addEventListener('novastream:webtorrent-ready', handleReady);
+
+    const existing = document.querySelector('script[data-novastream-webtorrent="true"]');
+    if (!existing) {
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = '/vendor/webtorrent-loader.js';
+      script.dataset.novastreamWebtorrent = 'true';
+      script.onerror = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        window.removeEventListener('novastream:webtorrent-ready', handleReady);
+        loaderPromise = null;
+        reject(new Error('Failed to load WebTorrent browser bundle'));
+      };
+      document.head.appendChild(script);
+    }
+  });
+
+  return loaderPromise;
+}
+
+async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
+  await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  const registration = await navigator.serviceWorker.ready;
+
+  if (!navigator.serviceWorker.controller) {
+    await new Promise<void>((resolve) => {
+      const timeout = window.setTimeout(() => {
+        navigator.serviceWorker.removeEventListener('controllerchange', handleChange);
+        resolve();
+      }, 3000);
+
+      const handleChange = () => {
+        window.clearTimeout(timeout);
+        navigator.serviceWorker.removeEventListener('controllerchange', handleChange);
+        resolve();
+      };
+
+      navigator.serviceWorker.addEventListener('controllerchange', handleChange);
+    });
+  }
+
+  return registration;
+}
+
+async function ensureClient(): Promise<any> {
+  if (clientInstance && !clientInstance.destroyed) {
+    return clientInstance;
+  }
+  if (clientInitPromise) return clientInitPromise;
+
+  clientInitPromise = (async () => {
+    const [WebTorrent, registration] = await Promise.all([
+      loadWebTorrentClass(),
+      ensureServiceWorkerReady(),
+    ]);
+
+    const client = new WebTorrent({
+      tracker: {
+        announce: WEBRTC_TRACKERS,
+      },
+    });
+
+    if (typeof client.createServer === 'function') {
+      client.createServer({ controller: registration });
+    }
+
+    if (!unloadBound) {
+      unloadBound = true;
+      window.addEventListener('beforeunload', () => {
+        if (clientInstance && !clientInstance.destroyed) {
+          try {
+            clientInstance.destroy();
+          } catch {
+            // Ignore shutdown errors
+          }
+        }
+      });
+    }
+
+    clientInstance = client;
+    return client;
+  })();
+
+  try {
+    return await clientInitPromise;
+  } finally {
+    clientInitPromise = null;
+  }
+}
+
+function buildEpisodeRegex(season: number, episode: number): RegExp {
+  return new RegExp(
+    `(?:^|[^a-z0-9])(?:s0*${season}[ ._-]?e0*${episode}|0*${season}x0*${episode})(?!\\d)`,
+    'i'
+  );
+}
+
+function selectTargetTorrentFile(
+  files: any[],
+  season?: number,
+  episode?: number,
+  fileIndex?: number | null
+): any | null {
+  if (!Array.isArray(files) || files.length === 0) return null;
+
+  if (typeof fileIndex === 'number' && fileIndex >= 0 && fileIndex < files.length) {
+    return files[fileIndex];
+  }
+
+  const videoFiles = files.filter((f) => VIDEO_EXT_RE.test(String(f?.name || '')));
+  let pool = videoFiles.length > 0 ? videoFiles : files;
+
+  if (
+    typeof season === 'number' &&
+    typeof episode === 'number' &&
+    season > 0 &&
+    episode > 0 &&
+    pool.length > 1
+  ) {
+    const epRe = buildEpisodeRegex(season, episode);
+    const epMatches = pool.filter((f) => epRe.test(String(f?.name || f?.path || '')));
+    if (epMatches.length > 0) {
+      pool = epMatches;
+    }
+  }
+
+  const nativeMatches = pool.filter((f) => BROWSER_NATIVE_EXT_RE.test(String(f?.name || '')));
+  const rankedPool = nativeMatches.length > 0 ? nativeMatches : pool;
+
+  return [...rankedPool].sort((a, b) => (Number(b?.length) || 0) - (Number(a?.length) || 0))[0] || null;
+}
+
+function clearStatusTimer() {
+  if (activeStatusTimer) {
+    clearInterval(activeStatusTimer);
+    activeStatusTimer = null;
+  }
+}
+
+export async function stopBrowserTorrent(): Promise<void> {
+  activeRunId += 1;
+  clearStatusTimer();
+
+  const torrent = activeTorrent;
+  activeTorrent = null;
+
+  if (torrent && !torrent.destroyed) {
+    await new Promise<void>((resolve) => {
+      try {
+        torrent.destroy({ destroyStore: true }, () => resolve());
+      } catch {
+        resolve();
+      }
+    });
+  }
+}
+
+export function getBrowserTorrentMetadata(): {
+  name: string;
+  infoHash: string;
+  files: BrowserTorrentFileMeta[];
+} | null {
+  if (!activeTorrent || activeTorrent.destroyed || !activeTorrent.ready) {
+    return null;
+  }
+  const files: BrowserTorrentFileMeta[] = Array.isArray(activeTorrent.files)
+    ? activeTorrent.files.map((f: any, index: number) => ({
+        index,
+        name: String(f?.name || `file-${index}`),
+        length: Number(f?.length) || 0,
+      }))
+    : [];
+  return {
+    name: String(activeTorrent.name || ''),
+    infoHash: String(activeTorrent.infoHash || ''),
+    files,
+  };
+}
+
+export async function startBrowserTorrent({
+  magnetUri,
+  season,
+  episode,
+  fileIndex = null,
+  onStatus,
+  noPeerTimeoutMs = 6500,
+  readyTimeoutMs = 14000,
+}: StartBrowserTorrentOptions): Promise<StartBrowserTorrentResult> {
+  if (!isBrowserWebTorrentSupported()) {
+    throw new Error('Browser WebTorrent P2P is not supported in this environment');
+  }
+
+  await stopBrowserTorrent();
+  const runId = activeRunId;
+  const client = await ensureClient();
+
+  if (runId !== activeRunId) {
+    throw new Error('superseded');
+  }
+
+  return new Promise<StartBrowserTorrentResult>((resolve, reject) => {
+    let settled = false;
+    let noPeerTimer: ReturnType<typeof setTimeout> | null = null;
+    let readyTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const cleanupTimers = () => {
+      if (noPeerTimer) {
+        clearTimeout(noPeerTimer);
+        noPeerTimer = null;
+      }
+      if (readyTimer) {
+        clearTimeout(readyTimer);
+        readyTimer = null;
+      }
+    };
+
+    const failAndDestroy = (err: Error, torrentRef?: any) => {
+      if (settled) return;
+      settled = true;
+      cleanupTimers();
+      if (runId === activeRunId) {
+        clearStatusTimer();
+      }
+      const target = torrentRef || activeTorrent;
+      if (target && !target.destroyed) {
+        try {
+          target.destroy({ destroyStore: true });
+        } catch {
+          // Ignore destroy errors
+        }
+      }
+      if (activeTorrent === target) {
+        activeTorrent = null;
+      }
+      reject(err);
+    };
+
+    let torrent: any;
+    try {
+      torrent = client.add(magnetUri, { announce: WEBRTC_TRACKERS });
+      activeTorrent = torrent;
+    } catch (err) {
+      failAndDestroy(err instanceof Error ? err : new Error('Failed to add magnet to WebTorrent'));
+      return;
+    }
+
+    const emitStatus = () => {
+      if (!onStatus || !torrent || torrent.destroyed) return;
+      onStatus({
+        progress: Number(torrent.progress) || 0,
+        downloadSpeed: Number(torrent.downloadSpeed) || 0,
+        uploadSpeed: Number(torrent.uploadSpeed) || 0,
+        peers: Number(torrent.numPeers) || 0,
+        timeRemaining: Number(torrent.timeRemaining) || 0,
+      });
+    };
+
+    clearStatusTimer();
+    activeStatusTimer = setInterval(() => {
+      if (runId !== activeRunId || !torrent || torrent.destroyed) {
+        clearStatusTimer();
+        return;
+      }
+      emitStatus();
+    }, 500);
+
+    // Fast no-peer watchdog so titles without WebRTC seeders fail over quickly
+    noPeerTimer = setTimeout(() => {
+      if (!torrent.ready && (Number(torrent.numPeers) || 0) === 0) {
+        failAndDestroy(new Error('No WebRTC peers available for this torrent'), torrent);
+      }
+    }, noPeerTimeoutMs);
+
+    // Metadata ready watchdog
+    readyTimer = setTimeout(() => {
+      if (!torrent.ready) {
+        failAndDestroy(new Error('Browser torrent metadata timed out'), torrent);
+      }
+    }, readyTimeoutMs);
+
+    torrent.on('error', (err: unknown) => {
+      failAndDestroy(
+        err instanceof Error ? err : new Error(String(err || 'WebTorrent error')),
+        torrent
+      );
+    });
+
+    torrent.on('ready', () => {
+      if (settled) return;
+      if (runId !== activeRunId) {
+        failAndDestroy(new Error('superseded'), torrent);
+        return;
+      }
+
+      cleanupTimers();
+
+      const files: any[] = Array.isArray(torrent.files) ? torrent.files : [];
+      const targetFile = selectTargetTorrentFile(files, season, episode, fileIndex);
+
+      if (!targetFile) {
+        failAndDestroy(new Error('No playable video file found in torrent'), torrent);
+        return;
+      }
+
+      for (const file of files) {
+        if (file !== targetFile && typeof file.deselect === 'function') {
+          file.deselect();
+        }
+      }
+      if (typeof targetFile.select === 'function') {
+        targetFile.select();
+      }
+
+      const streamUrl = targetFile.streamURL;
+      if (!streamUrl || typeof streamUrl !== 'string') {
+        failAndDestroy(new Error('WebTorrent Service Worker stream URL unavailable'), torrent);
+        return;
+      }
+
+      settled = true;
+      emitStatus();
+      resolve({
+        streamUrl,
+        files: files.map((f, index) => ({
+          index,
+          name: String(f?.name || `file-${index}`),
+          length: Number(f?.length) || 0,
+        })),
+      });
+    });
+  });
+}

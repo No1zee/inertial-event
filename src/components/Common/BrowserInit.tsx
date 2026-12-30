@@ -39,7 +39,7 @@ export default function BrowserInit() {
 
     const handleServiceWorkerLoad = () => {
       navigator.serviceWorker
-        .register('/sw.js')
+        .register('/sw.js', { scope: '/' })
         .then((registration) => {
           console.log('SW registered: ', registration);
         })
@@ -51,7 +51,11 @@ export default function BrowserInit() {
     const shouldRegisterSw =
       'serviceWorker' in navigator && process.env.NODE_ENV === 'production';
     if (shouldRegisterSw) {
-      window.addEventListener('load', handleServiceWorkerLoad);
+      if (document.readyState === 'complete') {
+        handleServiceWorkerLoad();
+      } else {
+        window.addEventListener('load', handleServiceWorkerLoad);
+      }
     }
 
     // Global uncaught error logging

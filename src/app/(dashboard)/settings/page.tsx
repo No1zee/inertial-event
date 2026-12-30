@@ -319,7 +319,7 @@ export default function SettingsPage() {
                 )}
               </div>
               <p className="text-xs text-muted-foreground leading-relaxed">
-                Torrents play first automatically (native P2P on Desktop, or via a Debrid service on Web), then fall back seamlessly to streaming servers if unavailable.
+                Torrents play first automatically via built-in P2P (WebTorrent in Browser &amp; Desktop) or via your optional Debrid service for wider swarms &amp; 4K instant cache, then fall back seamlessly to streaming servers.
               </p>
             </div>
             <Switch checked={preferences.preferTorrents} onChange={actions.setPreferTorrents} />

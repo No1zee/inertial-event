@@ -25,6 +25,7 @@ import {
   type DebridResolveResult,
   type TorrentItem,
 } from '@/hooks/useTorrentSources';
+import { isBrowserWebTorrentSupported } from '@/lib/torrent/browserTorrentEngine';
 
 interface TorrentsDrawerProps {
   show: boolean;
@@ -68,6 +69,7 @@ export function TorrentsDrawer({
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
+  const canBrowserP2P = !isElectron && isBrowserWebTorrentSupported();
   const activeMeta = getDebridProviderMeta(debridConfig.provider);
   const activeProviderLabel = activeMeta?.label || 'Debrid';
   const draftMeta = getDebridProviderMeta(draftProvider);
@@ -139,8 +141,23 @@ export function TorrentsDrawer({
       return;
     }
 
-    // Web without Debrid: open quick-connect prompt so user can link a free-tier or paid Debrid service
+    // Web without Debrid: stream directly via Browser WebTorrent P2P if supported
     if (!hasDebrid) {
+      if (canBrowserP2P) {
+        window.dispatchEvent(
+          new CustomEvent('AG_PLAY_DIRECT_SOURCE', {
+            detail: {
+              url: torrent.magnet,
+              type: 'magnet',
+              quality: torrent.quality,
+              provider: `${torrent.provider} Web P2P · ${torrent.quality}`,
+            },
+          })
+        );
+        onClose();
+        return;
+      }
+
       openDebridSetup();
       setStatusByHash((prev) => ({
         ...prev,
@@ -249,10 +266,12 @@ export function TorrentsDrawer({
                     size={15}
                     className={cn('shrink-0', hasDebrid ? 'text-emerald-400' : 'text-zinc-500')}
                   />
-                  <span className={cn('truncate', hasDebrid ? 'text-emerald-300' : 'text-zinc-300')}>
+                  <span className={cn('truncate', hasDebrid || canBrowserP2P ? 'text-emerald-300' : 'text-zinc-300')}>
                     {hasDebrid
                       ? `${activeProviderLabel} connected · Native HTTPS streaming`
-                      : 'Browser mode · Connect Debrid (free tiers) or open Magnet'}
+                      : canBrowserP2P
+                        ? 'Browser P2P ready (WebRTC) · Click any torrent to stream, or connect Debrid for wider swarms'
+                        : 'Browser mode · Connect Debrid (free tiers) or open Magnet'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -480,7 +499,7 @@ export function TorrentsDrawer({
                       ) : (
                         <Play size={13} className="fill-black" />
                       )}
-                      <span>{isElectron ? 'Stream P2P' : hasDebrid ? 'Play' : 'Stream'}</span>
+                      <span>{isElectron ? 'Stream P2P' : hasDebrid ? 'Play' : canBrowserP2P ? 'Stream P2P' : 'Stream'}</span>
                     </button>
                   </div>
 
