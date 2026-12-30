@@ -1,0 +1,16 @@
+{
+  "name": "novastream-torrent-bridge",
+  "version": "1.0.0",
+  "description": "Standalone pure-JS TCP/UDP BitTorrent-to-HTTP Range streaming bridge for NovaStream",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "torrent-stream": "^1.2.1"
+  }
+}

@@ -23,6 +23,13 @@ import {
   writeGorseConfig,
   type GorseConfig,
 } from '@/lib/recommendations/sarEngine';
+import {
+  getEffectiveTorrentBridgeConfig,
+  readStoredTorrentBridgeConfig,
+  testTorrentBridge,
+  writeTorrentBridgeConfig,
+  type EffectiveTorrentBridgeConfig,
+} from '@/lib/torrent/bridgeConfig';
 import { Switch } from '@/components/ui/Switch';
 import { Select } from '@/components/ui/Select';
 import {
@@ -37,6 +44,7 @@ import {
   ChevronDown,
   UserRound,
   ExternalLink,
+  Server,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -77,6 +85,17 @@ export default function SettingsPage() {
   const [draftToken, setDraftToken] = useState('');
   const [debridSaved, setDebridSaved] = useState(false);
 
+  const [bridgeConfig, setBridgeConfig] = useState<EffectiveTorrentBridgeConfig>({
+    url: '',
+    token: '',
+    source: 'none',
+  });
+  const [draftBridgeUrl, setDraftBridgeUrl] = useState('');
+  const [draftBridgeToken, setDraftBridgeToken] = useState('');
+  const [bridgeSaved, setBridgeSaved] = useState(false);
+  const [bridgeTesting, setBridgeTesting] = useState(false);
+  const [bridgeTestResult, setBridgeTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
   const [gorseConfig, setGorseConfig] = useState<GorseConfig>({ url: '', apiKey: '' });
   const [draftGorseUrl, setDraftGorseUrl] = useState('');
   const [draftGorseKey, setDraftGorseKey] = useState('');
@@ -88,6 +107,12 @@ export default function SettingsPage() {
     setDraftProvider(stored.provider);
     setDraftToken(stored.token);
 
+    const effectiveBridge = getEffectiveTorrentBridgeConfig();
+    const storedBridge = readStoredTorrentBridgeConfig();
+    setBridgeConfig(effectiveBridge);
+    setDraftBridgeUrl(storedBridge.url || effectiveBridge.url);
+    setDraftBridgeToken(storedBridge.token);
+
     const storedGorse = readGorseConfig();
     setGorseConfig(storedGorse);
     setDraftGorseUrl(storedGorse.url);
@@ -95,7 +120,48 @@ export default function SettingsPage() {
   }, []);
 
   const hasDebrid = debridConfig.provider !== 'none' && Boolean(debridConfig.token);
+  const hasBridge = Boolean(bridgeConfig.url);
   const hasGorse = Boolean(gorseConfig.url);
+
+  const handleSaveBridge = (e: React.FormEvent) => {
+    e.preventDefault();
+    writeTorrentBridgeConfig({ url: draftBridgeUrl, token: draftBridgeToken });
+    const next = getEffectiveTorrentBridgeConfig();
+    setBridgeConfig(next);
+    setDraftBridgeUrl(readStoredTorrentBridgeConfig().url || next.url);
+    setBridgeSaved(true);
+    setBridgeTestResult(null);
+    window.setTimeout(() => setBridgeSaved(false), 2000);
+  };
+
+  const handleClearBridge = () => {
+    writeTorrentBridgeConfig({ url: '', token: '' });
+    const next = getEffectiveTorrentBridgeConfig();
+    setBridgeConfig(next);
+    setDraftBridgeUrl(next.url);
+    setDraftBridgeToken('');
+    setBridgeSaved(false);
+    setBridgeTestResult(null);
+  };
+
+  const handleTestBridge = async () => {
+    const target = draftBridgeUrl.trim() || bridgeConfig.url;
+    setBridgeTesting(true);
+    setBridgeTestResult(null);
+    const res = await testTorrentBridge(target);
+    setBridgeTesting(false);
+    if (res.ok) {
+      setBridgeTestResult({
+        ok: true,
+        text: `Connected (${res.activeTorrents ?? 0} active torrents)`,
+      });
+    } else {
+      setBridgeTestResult({
+        ok: false,
+        text: res.error || 'Bridge unreachable',
+      });
+    }
+  };
 
   const handleSaveGorse = (e: React.FormEvent) => {
     e.preventDefault();
@@ -401,6 +467,116 @@ export default function SettingsPage() {
                   className="px-4 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
                 >
                   {debridSaved ? (
+                    <>
+                      <Check size={13} />
+                      <span>Saved</span>
+                    </>
+                  ) : (
+                    <span>Save</span>
+                  )}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        {/* TCP/UDP Torrent Bridge (Self-Hosted HTTP Range Streaming) */}
+        <div className="p-5 rounded-2xl bg-card border border-border space-y-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <Server size={15} className="text-primary" />
+                <p className="text-sm font-semibold text-foreground">
+                  Torrent Bridge (TCP/UDP &rarr; HTTP)
+                </p>
+                {hasBridge && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[11px] font-semibold">
+                    <Check size={12} />
+                    {bridgeConfig.source === 'env' ? 'Server Env' : 'Connected'}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                Streams any standard TCP/UDP BitTorrent swarm directly into your browser without Debrid. Deploy <code className="text-foreground">torrent-bridge/</code> on Docker, Fly.io, Railway, or locally and paste its URL here (or set <code className="text-foreground">NEXT_PUBLIC_TORRENT_BRIDGE_URL</code> on Vercel).
+              </p>
+            </div>
+          </div>
+
+          <form onSubmit={handleSaveBridge} className="space-y-3 pt-3 border-t border-border">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="torrent-bridge-url"
+                  className="block text-xs font-medium text-muted-foreground mb-1"
+                >
+                  Bridge URL
+                </label>
+                <input
+                  id="torrent-bridge-url"
+                  type="url"
+                  value={draftBridgeUrl}
+                  onChange={(e) => setDraftBridgeUrl(e.target.value)}
+                  placeholder="https://your-torrent-bridge.fly.dev"
+                  className="w-full h-10 rounded-lg bg-background border border-border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="torrent-bridge-token"
+                  className="block text-xs font-medium text-muted-foreground mb-1"
+                >
+                  Auth Token (Optional)
+                </label>
+                <input
+                  id="torrent-bridge-token"
+                  type="password"
+                  value={draftBridgeToken}
+                  onChange={(e) => setDraftBridgeToken(e.target.value)}
+                  placeholder="Optional token"
+                  className="w-full h-10 rounded-lg bg-background border border-border px-3 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+                />
+              </div>
+            </div>
+
+            {bridgeTestResult && (
+              <p
+                className={cn(
+                  'text-xs font-medium',
+                  bridgeTestResult.ok ? 'text-emerald-500' : 'text-red-500'
+                )}
+              >
+                {bridgeTestResult.text}
+              </p>
+            )}
+
+            <div className="flex items-center justify-between gap-3 flex-wrap">
+              <p className="text-[11px] text-muted-foreground">
+                Priority order: Debrid (instant cache) &rarr; Torrent Bridge &rarr; Browser WebRTC P2P.
+              </p>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleTestBridge}
+                  disabled={bridgeTesting || (!draftBridgeUrl.trim() && !bridgeConfig.url)}
+                  className="px-3 py-1.5 rounded-lg border border-border text-xs font-medium text-foreground hover:bg-foreground/5 disabled:opacity-50 transition-colors"
+                >
+                  {bridgeTesting ? 'Testing…' : 'Test Connection'}
+                </button>
+                {bridgeConfig.source === 'local' && (
+                  <button
+                    type="button"
+                    onClick={handleClearBridge}
+                    className="px-3 py-1.5 rounded-lg text-xs font-medium text-red-500 hover:bg-red-500/10 transition-colors"
+                  >
+                    Clear
+                  </button>
+                )}
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-lg bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 transition-opacity inline-flex items-center gap-1.5"
+                >
+                  {bridgeSaved ? (
                     <>
                       <Check size={13} />
                       <span>Saved</span>

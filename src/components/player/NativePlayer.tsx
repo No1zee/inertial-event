@@ -350,9 +350,10 @@ export default function NativePlayer({
   }, [contentId, type, title, poster, season, episode, genres, addToWatchHistory]);
 
   const isWebTorrentSwStream = actualSrc.startsWith('/webtorrent/');
+  const isBridgeStream = /\/stream\?.*magnet=/i.test(actualSrc);
   const resolvedMediaSrc = !actualSrc
     ? ''
-    : isWebTorrentSwStream
+    : isWebTorrentSwStream || isBridgeStream
       ? {
           src: actualSrc,
           type: (actualSrc.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4') as

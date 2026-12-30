@@ -15,6 +15,10 @@ import {
   type TorrentItem,
 } from '@/hooks/useTorrentSources';
 import { isBrowserWebTorrentSupported } from '@/lib/torrent/browserTorrentEngine';
+import {
+  buildBridgeStreamUrl,
+  getEffectiveTorrentBridgeUrl,
+} from '@/lib/torrent/bridgeConfig';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import { Content } from '@/lib/types/content';
 
@@ -212,6 +216,7 @@ export function useSourceState({
     const debrid = readDebridConfig();
     if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
     if (getCachedServerDebrid()) return true;
+    if (getEffectiveTorrentBridgeUrl()) return true;
     return isBrowserWebTorrentSupported();
   };
 
@@ -223,6 +228,7 @@ export function useSourceState({
     const debrid = readDebridConfig();
     if (debrid.provider !== 'none' && Boolean(debrid.token)) return true;
     if (getCachedServerDebrid()) return true;
+    if (getEffectiveTorrentBridgeUrl()) return true;
     return isBrowserWebTorrentSupported();
   });
 
@@ -565,9 +571,10 @@ export function useSourceState({
         if (cancelled) return;
       }
 
+      const bridgeUrl = getEffectiveTorrentBridgeUrl();
       const canBrowserP2P = isBrowserWebTorrentSupported();
 
-      if (!effectiveProvider && !canBrowserP2P) {
+      if (!effectiveProvider && !bridgeUrl && !canBrowserP2P) {
         setIsAutoResolvingDirect(false);
         return;
       }
@@ -610,7 +617,7 @@ export function useSourceState({
               });
 
               if (resolveRes.status === 401) {
-                // Invalid API key — stop probing Debrid and fall through to Browser P2P / embeds
+                // Invalid API key — stop probing Debrid and fall through to Bridge / Browser P2P
                 break;
               }
               if (!resolveRes.ok || cancelled) continue;
@@ -636,7 +643,36 @@ export function useSourceState({
           }
         }
 
-        // 2. Fall through to direct Browser WebTorrent P2P using ONLY confirmed WebRTC-seeded torrents
+        // 2. TCP/UDP Torrent-to-HTTP Range Bridge (plays all standard BitTorrent swarms natively in <video>)
+        if (!cancelled && bridgeUrl) {
+          const bridgeItems: SourceItem[] = [];
+          for (const t of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
+            const streamUrl = buildBridgeStreamUrl({
+              magnet: t.magnet,
+              season: type === 'movie' ? undefined : season,
+              episode: type === 'movie' ? undefined : episode,
+              fileIdx: t.fileIdx,
+            });
+            if (streamUrl) {
+              bridgeItems.push({
+                url: streamUrl,
+                type: 'mp4',
+                quality: t.quality,
+                provider: `${t.provider} Bridge · ${t.quality}`,
+                size: t.size,
+                seeders: String(t.seeders || 0),
+              });
+            }
+          }
+
+          if (bridgeItems.length > 0) {
+            setLastNativeError(null);
+            applyNativeList(bridgeItems);
+            return;
+          }
+        }
+
+        // 3. Fall through to direct Browser WebTorrent P2P using ONLY confirmed WebRTC-seeded torrents
         // (avoids dead waits when 0 of the 30 torrents have WebRTC peers)
         if (!cancelled && canBrowserP2P) {
           const webRtcCandidates = rankBrowserP2PTorrents(
@@ -657,7 +693,7 @@ export function useSourceState({
             applyNativeList(p2pItems);
           } else if (TORRENTS_ONLY_MODE) {
             setLastNativeError(
-              'None of the indexed torrents for this title have active WebRTC browser peers right now. Try a popular movie or open Choose Torrent (T).'
+              'None of the indexed torrents have active WebRTC browser peers right now. Connect a Torrent Bridge or free Debrid key in Settings to stream all TCP/UDP torrents.'
             );
           }
         }

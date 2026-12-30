@@ -26,6 +26,10 @@ import {
   type TorrentItem,
 } from '@/hooks/useTorrentSources';
 import { isBrowserWebTorrentSupported } from '@/lib/torrent/browserTorrentEngine';
+import {
+  buildBridgeStreamUrl,
+  getEffectiveTorrentBridgeUrl,
+} from '@/lib/torrent/bridgeConfig';
 
 interface TorrentsDrawerProps {
   show: boolean;
@@ -40,6 +44,8 @@ interface TorrentsDrawerProps {
   hasDebrid: boolean;
   resolveDebridStream: (torrent: TorrentItem) => Promise<DebridResolveResult>;
   title?: string;
+  season?: number;
+  episode?: number;
 }
 
 type QualityFilter = 'ALL' | '4K' | '1080p' | '720p';
@@ -59,6 +65,8 @@ export function TorrentsDrawer({
   hasDebrid,
   resolveDebridStream,
   title,
+  season,
+  episode,
 }: TorrentsDrawerProps) {
   const [qualityFilter, setQualityFilter] = useState<QualityFilter>('ALL');
   const [showDebridSetup, setShowDebridSetup] = useState(false);
@@ -69,6 +77,7 @@ export function TorrentsDrawer({
   const [copiedHash, setCopiedHash] = useState<string | null>(null);
 
   const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
+  const hasBridge = typeof window !== 'undefined' && Boolean(getEffectiveTorrentBridgeUrl());
   const canBrowserP2P = !isElectron && isBrowserWebTorrentSupported();
   const activeMeta = getDebridProviderMeta(debridConfig.provider);
   const activeProviderLabel = activeMeta?.label || 'Debrid';
@@ -77,13 +86,13 @@ export function TorrentsDrawer({
   const filteredTorrents = useMemo(() => {
     const base =
       qualityFilter === 'ALL' ? torrents : torrents.filter((t) => t.quality === qualityFilter);
-    if (!canBrowserP2P || hasDebrid) return base;
+    if (!canBrowserP2P || hasDebrid || hasBridge) return base;
     return [...base].sort((a, b) => {
       const aRtc = (a.webrtcSeeders || 0) * 10 + (a.webrtcPeers || 0);
       const bRtc = (b.webrtcSeeders || 0) * 10 + (b.webrtcPeers || 0);
       return bRtc - aRtc;
     });
-  }, [torrents, qualityFilter, canBrowserP2P, hasDebrid]);
+  }, [torrents, qualityFilter, canBrowserP2P, hasDebrid, hasBridge]);
 
   if (!show) return null;
 
@@ -147,8 +156,30 @@ export function TorrentsDrawer({
       return;
     }
 
-    // Web without Debrid: stream directly via Browser WebTorrent P2P if supported
+    // Web without Debrid: prefer TCP/UDP Torrent Bridge when configured, else Browser WebRTC P2P
     if (!hasDebrid) {
+      const bridgeStreamUrl = buildBridgeStreamUrl({
+        magnet: torrent.magnet,
+        season,
+        episode,
+        fileIdx: torrent.fileIdx,
+      });
+
+      if (bridgeStreamUrl) {
+        window.dispatchEvent(
+          new CustomEvent('AG_PLAY_DIRECT_SOURCE', {
+            detail: {
+              url: bridgeStreamUrl,
+              type: 'mp4',
+              quality: torrent.quality,
+              provider: `${torrent.provider} Bridge · ${torrent.quality}`,
+            },
+          })
+        );
+        onClose();
+        return;
+      }
+
       if (canBrowserP2P) {
         window.dispatchEvent(
           new CustomEvent('AG_PLAY_DIRECT_SOURCE', {
