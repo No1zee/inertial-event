@@ -367,9 +367,28 @@ export async function startBrowserTorrent({
       reject(err);
     };
 
+    const sanitizeMagnetForBrowser = (rawMagnet: string): string => {
+      if (!rawMagnet.startsWith('magnet:?')) return rawMagnet;
+      try {
+        const query = rawMagnet.slice('magnet:?'.length);
+        const kept = query.split('&').filter((part) => {
+          if (!part) return false;
+          const eqIdx = part.indexOf('=');
+          if (eqIdx === -1) return true;
+          const key = part.slice(0, eqIdx).toLowerCase();
+          if (key !== 'tr') return true;
+          const val = decodeURIComponent(part.slice(eqIdx + 1)).trim().toLowerCase();
+          return val.startsWith('wss://') || val.startsWith('ws://');
+        });
+        return `magnet:?${kept.join('&')}`;
+      } catch {
+        return rawMagnet;
+      }
+    };
+
     let torrent: any;
     try {
-      torrent = client.add(magnetUri, { announce: WEBRTC_TRACKERS });
+      torrent = client.add(sanitizeMagnetForBrowser(magnetUri), { announce: WEBRTC_TRACKERS });
       activeTorrent = torrent;
     } catch (err) {
       failAndDestroy(err instanceof Error ? err : new Error('Failed to add magnet to WebTorrent'));
@@ -406,7 +425,7 @@ export async function startBrowserTorrent({
 
     torrent.on('warning', (warn: unknown) => {
       const msg = warn instanceof Error ? warn.message : String(warn || '');
-      if (msg) {
+      if (msg && !/unsupported tracker protocol/i.test(msg)) {
         phaseMessage = msg.slice(0, 90);
         emitStatus();
       }
