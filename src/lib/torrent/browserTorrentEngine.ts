@@ -118,9 +118,23 @@ function loadWebTorrentClass(): Promise<any> {
   return loaderPromise;
 }
 
+async function probeServiceWorkerIntercept(): Promise<boolean> {
+  try {
+    const res = await fetch('/webtorrent/keepalive/', { cache: 'no-store' });
+    return res.ok && res.headers.get('X-NovaStream-SW') === '1';
+  } catch {
+    return false;
+  }
+}
+
 async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
-  await navigator.serviceWorker.register('/sw.js', { scope: '/' });
-  const registration = await navigator.serviceWorker.ready;
+  const registration = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+  registration.update().catch(() => {});
+  const readyReg = await navigator.serviceWorker.ready;
+
+  if (await probeServiceWorkerIntercept()) {
+    return readyReg;
+  }
 
   if (!navigator.serviceWorker.controller) {
     await new Promise<void>((resolve) => {
@@ -139,7 +153,11 @@ async function ensureServiceWorkerReady(): Promise<ServiceWorkerRegistration> {
     });
   }
 
-  return registration;
+  if (!(await probeServiceWorkerIntercept())) {
+    throw new Error('Service Worker is not active on this tab yet — refresh once to enable Browser P2P.');
+  }
+
+  return readyReg;
 }
 
 async function ensureClient(): Promise<any> {
@@ -161,6 +179,10 @@ async function ensureClient(): Promise<any> {
           iceServers: ICE_SERVERS,
         },
       },
+    });
+
+    client.on('error', (err: unknown) => {
+      console.warn('[BrowserTorrent] Client error:', err);
     });
 
     if (typeof client.createServer === 'function') {
@@ -386,9 +408,27 @@ export async function startBrowserTorrent({
       }
     };
 
+    const extractInfoHash = (rawMagnet: string): string | null => {
+      const m = rawMagnet.match(/btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})/i);
+      return m ? m[1].toLowerCase() : null;
+    };
+
+    const sanitizedMagnet = sanitizeMagnetForBrowser(magnetUri);
+    const infoHash = extractInfoHash(sanitizedMagnet);
+    if (infoHash && typeof client.get === 'function') {
+      const existingTorrent = client.get(infoHash);
+      if (existingTorrent && !existingTorrent.destroyed) {
+        try {
+          existingTorrent.destroy({ destroyStore: true });
+        } catch {
+          // Ignore duplicate cleanup errors
+        }
+      }
+    }
+
     let torrent: any;
     try {
-      torrent = client.add(sanitizeMagnetForBrowser(magnetUri), { announce: WEBRTC_TRACKERS });
+      torrent = client.add(sanitizedMagnet, { announce: WEBRTC_TRACKERS });
       activeTorrent = torrent;
     } catch (err) {
       failAndDestroy(err instanceof Error ? err : new Error('Failed to add magnet to WebTorrent'));

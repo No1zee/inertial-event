@@ -169,7 +169,7 @@ async function resolveMediaMeta(tmdbId: string, isMovie: boolean): Promise<Media
   try {
     const endpoint = `https://api.themoviedb.org/3/${isMovie ? 'movie' : 'tv'}/${encodeURIComponent(tmdbId)}?api_key=${encodeURIComponent(tmdbKey)}&append_to_response=external_ids`;
     const res = await fetch(endpoint, {
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3000),
       next: { revalidate: 86400 },
     });
     if (!res.ok) return { imdbId: null, title: '', year: '' };
@@ -258,7 +258,7 @@ async function fetchStremioAddon(
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return { providerKey, items: [] };
 
@@ -294,7 +294,7 @@ async function fetchPirateBay(
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return { providerKey, items: [] };
 
@@ -354,7 +354,7 @@ async function fetchKnaben(
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return { providerKey, items: [] };
 
@@ -410,7 +410,7 @@ async function fetchEztv(
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
         Accept: 'application/json',
       },
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(3000),
     });
     if (!res.ok) return { providerKey, items: [] };
 
@@ -462,7 +462,7 @@ async function fetchYts(imdbId: string): Promise<ProviderFetchResult> {
           'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
           Accept: 'application/json',
         },
-        signal: AbortSignal.timeout(4000),
+        signal: AbortSignal.timeout(3000),
       });
       if (!res.ok) continue;
 
@@ -588,10 +588,9 @@ async function scrapeSingleWebRtcTracker(
 async function enrichWithWebRtcCounts(sources: TorrentSourceDTO[]): Promise<TorrentSourceDTO[]> {
   if (sources.length === 0) return sources;
   const hashes = sources.map((s) => s.infoHash);
-  const scrapeTrackers = LIVE_WEBRTC_TRACKERS.slice(0, 2);
 
   const settled = await Promise.allSettled(
-    scrapeTrackers.map((tracker) => scrapeSingleWebRtcTracker(tracker, hashes, 3200))
+    LIVE_WEBRTC_TRACKERS.map((tracker) => scrapeSingleWebRtcTracker(tracker, hashes, 2200))
   );
 
   const merged = new Map<string, { seeders: number; peers: number }>();
@@ -636,6 +635,7 @@ export async function GET(request: NextRequest) {
   const season = searchParams.get('season')?.trim() || '1';
   const episode = searchParams.get('episode')?.trim() || '1';
   const providedImdb = searchParams.get('imdbId')?.trim() || '';
+  const skipScrape = searchParams.get('skipScrape') === '1';
 
   const cleanId = id.replace(/^(tmdb_|tv_|movie_|series_)/, '');
   if (!cleanId || !/^\d+$/.test(cleanId)) {
@@ -719,7 +719,7 @@ export async function GET(request: NextRequest) {
     .sort((a, b) => getScore(b) - getScore(a))
     .slice(0, 30);
 
-  const sources = await enrichWithWebRtcCounts(topSources);
+  const sources = skipScrape ? topSources : await enrichWithWebRtcCounts(topSources);
 
   return NextResponse.json(
     { imdbId, sources, serverDebrid, activeProviders },

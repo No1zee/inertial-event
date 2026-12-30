@@ -27,6 +27,7 @@ const EXTRA_TRACKERS = [
 ];
 
 const VIDEO_EXT_RE = /\.(mp4|m4v|mkv|webm|mov|avi|ts)$/i;
+const SUBTITLE_EXT_RE = /\.(srt|vtt)$/i;
 const SAMPLE_RE = /\bsample\b/i;
 
 function getMimeType(filename) {
@@ -37,6 +38,24 @@ function getMimeType(filename) {
   if (lower.endsWith('.avi')) return 'video/x-msvideo';
   if (lower.endsWith('.ts')) return 'video/mp2t';
   return 'video/mp4';
+}
+
+function detectSubtitleLang(filename) {
+  const base = path.basename(filename).replace(/\.(srt|vtt)$/i, '');
+  const parts = base.split(/[._\-\s]+/).filter(Boolean);
+  const last = parts[parts.length - 1]?.toLowerCase() || '';
+  if (/^[a-z]{2,3}$/.test(last)) return last;
+  return 'und';
+}
+
+function srtToVtt(srt) {
+  return (
+    'WEBVTT\n\n' +
+    srt
+      .replace(/^\uFEFF/, '')
+      .replace(/\r+/g, '')
+      .replace(/(\d{2}:\d{2}:\d{2}),(\d{3})/g, '$1.$2')
+  );
 }
 
 function extractInfoHash(magnet) {
@@ -87,7 +106,7 @@ function selectTargetVideoFile(files, season, episode, fileIdx) {
   return sorted[0] || null;
 }
 
-/** @type {Map<string, { engine: any; ready: boolean; lastAccess: number; activeStreams: number; dir: string }>} */
+/** @type {Map<string, { engine: any; ready: boolean; lastAccess: number; activeStreams: number; selectedFileIndex: number; dir: string }>} */
 const managedTorrents = new Map();
 
 function destroyEntry(hash) {
@@ -151,7 +170,17 @@ async function ensureTorrent(magnet) {
       tracker: true,
       trackers: EXTRA_TRACKERS,
     });
-    entry = { engine, ready: false, lastAccess: Date.now(), activeStreams: 0, dir };
+    engine.on('error', (err) => {
+      console.error('[torrent-bridge] Engine error:', err?.message || err);
+    });
+    entry = {
+      engine,
+      ready: false,
+      lastAccess: Date.now(),
+      activeStreams: 0,
+      selectedFileIndex: -1,
+      dir,
+    };
     engine.on('ready', () => {
       entry.ready = true;
     });
@@ -167,6 +196,9 @@ async function ensureTorrent(magnet) {
     const timer = setTimeout(() => {
       cleanup();
       const peers = engine.swarm?.wires?.length || 0;
+      if (entry.activeStreams <= 0) {
+        destroyEntry(hash);
+      }
       reject(
         Object.assign(
           new Error(
@@ -236,6 +268,8 @@ const server = http.createServer(async (req, res) => {
       activeTorrents: managedTorrents.size,
       uptimeSec: Math.round(process.uptime()),
       memoryMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      authRequired: Boolean(AUTH_TOKEN),
+      authorized: isAuthorized(req, urlObj),
     });
     return;
   }
@@ -243,6 +277,56 @@ const server = http.createServer(async (req, res) => {
   if (!isAuthorized(req, urlObj)) {
     sendJson(res, 401, { error: 'Unauthorized' });
     return;
+  }
+
+  if (urlObj.pathname === '/subtitles') {
+    const magnet = urlObj.searchParams.get('magnet') || '';
+    const fileIdxParam = urlObj.searchParams.get('fileIdx');
+    const fileIdx = fileIdxParam !== null && fileIdxParam !== '' ? Number(fileIdxParam) : NaN;
+
+    if (!magnet.startsWith('magnet:?')) {
+      sendJson(res, 400, { error: 'Missing or invalid magnet query parameter' });
+      return;
+    }
+
+    try {
+      const { entry, engine } = await ensureTorrent(magnet);
+      const subFile =
+        Number.isInteger(fileIdx) &&
+        fileIdx >= 0 &&
+        fileIdx < engine.files.length &&
+        SUBTITLE_EXT_RE.test(engine.files[fileIdx].name)
+          ? engine.files[fileIdx]
+          : engine.files.find((f) => SUBTITLE_EXT_RE.test(f.name));
+
+      if (!subFile) {
+        sendJson(res, 404, { error: 'No subtitle file found in torrent' });
+        return;
+      }
+
+      entry.lastAccess = Date.now();
+      subFile.select?.();
+
+      const chunks = [];
+      const stream = subFile.createReadStream();
+      for await (const chunk of stream) {
+        chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+      }
+      const rawText = Buffer.concat(chunks).toString('utf8');
+      const vttText = subFile.name.toLowerCase().endsWith('.vtt') ? rawText : srtToVtt(rawText);
+
+      setCorsHeaders(res);
+      res.writeHead(200, {
+        'Content-Type': 'text/vtt; charset=utf-8',
+        'Cache-Control': 'no-store',
+      });
+      res.end(vttText);
+      return;
+    } catch (err) {
+      const code = typeof err?.statusCode === 'number' ? err.statusCode : 500;
+      sendJson(res, code, { error: err?.message || 'Failed to load subtitles' });
+      return;
+    }
   }
 
   if (urlObj.pathname === '/info' || urlObj.pathname === '/stream') {
@@ -273,6 +357,14 @@ const server = http.createServer(async (req, res) => {
       }
 
       if (urlObj.pathname === '/info') {
+        const subtitles = engine.files
+          .map((f, index) => ({
+            index,
+            name: f.name,
+            lang: detectSubtitleLang(f.name),
+          }))
+          .filter((f) => SUBTITLE_EXT_RE.test(f.name));
+
         sendJson(res, 200, {
           infoHash: hash,
           name: engine.torrent?.name || targetFile.name,
@@ -284,6 +376,7 @@ const server = http.createServer(async (req, res) => {
             length: targetFile.length,
             mime: getMimeType(targetFile.name),
           },
+          subtitles,
           files: engine.files.map((f, index) => ({
             index,
             name: f.name,
@@ -294,13 +387,17 @@ const server = http.createServer(async (req, res) => {
         return;
       }
 
-      // Focus torrent pieces on the selected video file
-      for (const f of engine.files) {
-        if (f !== targetFile) {
-          f.deselect?.();
+      // Only update piece selection when target file changes (avoids thrashing on every Range seek)
+      const targetIdx = engine.files.indexOf(targetFile);
+      if (entry.selectedFileIndex !== targetIdx) {
+        for (const f of engine.files) {
+          if (f !== targetFile) {
+            f.deselect?.();
+          }
         }
+        targetFile.select?.();
+        entry.selectedFileIndex = targetIdx;
       }
-      targetFile.select?.();
 
       const totalLength = targetFile.length;
       const contentType = getMimeType(targetFile.name);
@@ -373,8 +470,10 @@ const server = http.createServer(async (req, res) => {
         }
       };
 
-      req.on('close', release);
+      // In Node 18-22, IncomingMessage 'close' fires once the GET request is read,
+      // before the response finishes streaming. Listen on res 'close'/'finish' instead.
       res.on('close', release);
+      res.on('finish', release);
       stream.on('end', release);
       stream.on('error', (err) => {
         release();
@@ -394,7 +493,7 @@ const server = http.createServer(async (req, res) => {
     }
   }
 
-  sendJson(res, 404, { error: 'Not found. Use /health, /info, or /stream.' });
+  sendJson(res, 404, { error: 'Not found. Use /health, /info, /stream, or /subtitles.' });
 });
 
 server.listen(PORT, HOST, () => {

@@ -35,6 +35,11 @@ function WatchContent() {
   const initialSeason = Number(searchParams.get('season')) || 1;
   const initialEpisode = Number(searchParams.get('episode')) || 1;
   const source = searchParams.get('source');
+  const progressParam = searchParams.get('progress');
+  const initialProgressOverride =
+    progressParam !== null && Number.isFinite(Number(progressParam))
+      ? Math.max(0, Number(progressParam))
+      : undefined;
 
   const [currentSeason, setCurrentSeason] = useState(initialSeason);
   const [currentEpisode, setCurrentEpisode] = useState(initialEpisode);
@@ -295,6 +300,7 @@ function WatchContent() {
         onTorrentsClick={() => setShowTorrents(true)}
         torrentCount={torrentState.torrents.length}
         activeSourceId={activeSourceMeta.sourceId}
+        activeProvider={activeSourceMeta.provider}
         isDirectStream={activeSourceMeta.isDirect}
       />
 
@@ -314,6 +320,7 @@ function WatchContent() {
           onEpisodeChange={(e) => navigateToEpisode(currentSeason, Number(e))}
           showUI={showUI}
           initialSource={source}
+          initialProgressOverride={initialProgressOverride}
           onActiveSourceChange={setActiveSourceMeta}
         />
       </main>
@@ -375,6 +382,8 @@ function WatchContent() {
         hasDebrid={torrentState.hasDebrid}
         resolveDebridStream={torrentState.resolveDebridStream}
         title={content?.title}
+        season={type !== 'movie' ? currentSeason : undefined}
+        episode={type !== 'movie' ? currentEpisode : undefined}
       />
     </div>
   );

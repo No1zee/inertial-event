@@ -1,8 +1,17 @@
 'use client';
 
+import '@vidstack/react/player/styles/base.css';
 import React, { useEffect, useRef, useState } from 'react';
-import { MediaPlayer, MediaProvider, useMediaRemote, useMediaState, MediaPlayerInstance, useMediaPlayer, Poster } from '@vidstack/react';
-import { SanctumAmbiance } from './SanctumAmbiance';
+import {
+  MediaPlayer,
+  MediaProvider,
+  Track,
+  useMediaRemote,
+  useMediaState,
+  MediaPlayerInstance,
+  useMediaPlayer,
+  Poster,
+} from '@vidstack/react';
 import PlayerControls from './overlay/PlayerControls';
 import SettingsOverlay from './overlay/SettingsOverlay';
 import CastModal, { CastDevice } from './overlay/CastModal';
@@ -10,10 +19,10 @@ import { Season, SeasonEpisode } from '@/lib/types/content';
 import { useLibraryActions, useWatchHistoryActions, useLocalDataStore } from '@/lib/stores/localDataStore';
 import { usePlayerActions, usePlayerStore } from '@/lib/stores/playerStore';
 import { aegisShield, type ShieldStatus } from '@/services/AegisShield';
-import { motion, AnimatePresence } from 'framer-motion';
+import { AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { shallow } from 'zustand/shallow';
-import { Shield, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { useUserPreferencesStore } from '@/lib/stores/preferencesStore';
 import { useTorrentEngine } from '@/hooks/useTorrentEngine';
 import TorrentFileSelector from './overlay/TorrentFileSelector';
@@ -47,6 +56,7 @@ interface NativePlayerProps {
   genres?: string[];
   provider?: string;
   visualBoost?: boolean;
+  fastMagnetTimeout?: boolean;
 }
 
 export default function NativePlayer({
@@ -59,10 +69,12 @@ export default function NativePlayer({
   episode = '1',
   seasons = [],
   episodeDetails = [],
+  subtitles = [],
   onNext,
   onPrev,
   onEnded,
   onFatalError: _onFatalError,
+  onProgress,
   onToggleSource,
   onSeasonChange,
   onEpisodeChange,
@@ -72,23 +84,19 @@ export default function NativePlayer({
   cast = [],
   genres = [],
   visualBoost = false,
+  fastMagnetTimeout = false,
 }: NativePlayerProps) {
   const playerRef = useRef<MediaPlayerInstance>(null);
   const torrentEngine = useTorrentEngine();
-  const { status: torrentStatus, loading: torrentLoading, error: torrentError, startTorrent, stopTorrent, getMetadata } = torrentEngine;
+  const { status: torrentStatus, error: torrentError, startTorrent, stopTorrent, getMetadata } = torrentEngine;
   const [actualSrc, setActualSrc] = useState(src.startsWith('magnet:') ? '' : src);
   const [isTorrentStarting, setIsTorrentStarting] = useState(src.startsWith('magnet:'));
+  const [hasCanPlay, setHasCanPlay] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [metadata, setMetadata] = useState<any>(null);
   const [selectedFileIndex, setSelectedFileIndex] = useState<number | null>(null);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState<number | null>(null);
   const [showFileSelector, setShowFileSelector] = useState(false);
-  const [showStartup, setShowStartup] = useState(true);
-
-  const videoRef = useRef<HTMLVideoElement>(null);
-
-  // --- REFACTOR: Moved media state hooks to a dedicated sub-component ---
-  // This prevents the "this.$state[prop2] is not a function" error by ensuring
-  // that hooks are only executed within the context of an active MediaPlayer.
 
   // --- Local UI State ---
   const [isLoungeOpen, setIsLoungeOpen] = useState(false);
@@ -99,8 +107,9 @@ export default function NativePlayer({
   const [shieldStatus, setShieldStatus] = useState<ShieldStatus | null>(null);
   const [castDevices] = useState<CastDevice[]>([]);
   const handshakeStartTime = useRef<number>(Date.now());
-  const lastStartedMagnetRef = useRef<string | null>(null);
+  const lastStartedKeyRef = useRef<string | null>(null);
   const canPlayRef = useRef<boolean>(false);
+  const hasAppliedInitialSeekRef = useRef<boolean>(false);
   const failoverTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const fatalReportedForSrcRef = useRef<string | null>(null);
   const onFatalErrorRef = useRef(_onFatalError);
@@ -122,7 +131,7 @@ export default function NativePlayer({
         clearTimeout(failoverTimeoutRef.current);
         failoverTimeoutRef.current = null;
       }
-      if (typeof stopTorrentRef.current === 'function') {
+      if (src.startsWith('magnet:') && typeof stopTorrentRef.current === 'function') {
         void stopTorrentRef.current();
       }
       onFatalErrorRef.current?.(err);
@@ -130,50 +139,73 @@ export default function NativePlayer({
     [src]
   );
 
-  // Cinematic Startup Timer
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setShowStartup(false);
-    }, 15000);
-    return () => clearTimeout(timer);
-  }, []);
+  const applyInitialSeek = React.useCallback(() => {
+    if (initialTime <= 5 || hasAppliedInitialSeekRef.current || !playerRef.current) {
+      return;
+    }
+    const duration = playerRef.current.duration || playerRef.current.state?.duration || 0;
+    if (!Number.isFinite(duration) || duration <= 0) {
+      return;
+    }
+    const target = Math.min(initialTime, Math.max(0, duration - 5));
+    try {
+      playerRef.current.currentTime = target;
+      hasAppliedInitialSeekRef.current = true;
+    } catch {
+      // Retry on canPlay if element wasn't seekable yet
+    }
+  }, [initialTime]);
 
-  const { addToLibrary, removeFromLibrary, isInLibrary } = useLibraryActions();
+  useEffect(() => {
+    hasAppliedInitialSeekRef.current = false;
+  }, [_tmdbId, season, episode, src]);
+
+  useEffect(() => {
+    setHasCanPlay(false);
+    setAutoplayBlocked(false);
+    canPlayRef.current = false;
+  }, [actualSrc]);
+
+  const { addToLibrary, removeFromLibrary } = useLibraryActions();
   const { addToWatchHistory } = useWatchHistoryActions();
   const { loadMedia } = usePlayerActions();
-  
-  // NovaStream Fix: Use a reactive selector for library state to ensure UI updates immediately
+
   const contentId = _tmdbId || title;
   const isSaved = useLocalDataStore(
-    state => state.library.some(item => item.contentId === contentId),
+    (state) => state.library.some((item) => item.contentId === contentId),
     shallow
   );
 
-  const { bufferStrategy } = useUserPreferencesStore();
+  const bufferStrategy = useUserPreferencesStore((state) => state.bufferStrategy);
+  const diagnosticsEnabled = useUserPreferencesStore((state) => state.diagnosticsEnabled);
 
   useEffect(() => {
     const { currentMedia, updateMediaSource } = usePlayerStore.getState();
-    const isSameMedia = currentMedia && 
-                       currentMedia.id === (_tmdbId || '') && 
-                       currentMedia.season === Number(season) && 
-                       currentMedia.episode === Number(episode);
+    const isSameMedia =
+      currentMedia &&
+      currentMedia.id === (_tmdbId || '') &&
+      currentMedia.season === Number(season) &&
+      currentMedia.episode === Number(episode);
 
     if (!isSameMedia) {
-      loadMedia({
-        id: _tmdbId || '',
-        type,
-        title,
-        poster,
-        season: Number(season),
-        episode: Number(episode),
-        source: src,
-        fileIndex: selectedFileIndex ?? undefined,
-      }, initialTime);
+      loadMedia(
+        {
+          id: _tmdbId || '',
+          type,
+          title,
+          poster,
+          season: Number(season),
+          episode: Number(episode),
+          source: src,
+          fileIndex: selectedFileIndex ?? undefined,
+        },
+        initialTime
+      );
     } else {
       if (currentMedia.fileIndex !== undefined && selectedFileIndex === null) {
         setSelectedFileIndex(currentMedia.fileIndex);
       }
-      
+
       if (currentMedia.source !== src) {
         updateMediaSource(src, selectedFileIndex ?? undefined);
       }
@@ -185,32 +217,39 @@ export default function NativePlayer({
     let handshakeTimer: NodeJS.Timeout | null = null;
     canPlayRef.current = false;
     fatalReportedForSrcRef.current = null;
-    
-    if (src.startsWith('magnet:')) {
-      if (lastStartedMagnetRef.current === src && !torrentError) {
+    const isMagnet = src.startsWith('magnet:');
+    const startKey = `${src}|${selectedFileIndex ?? 'auto'}|${selectedAudioTrackIndex ?? 'auto'}`;
+
+    if (isMagnet) {
+      if (lastStartedKeyRef.current === startKey && !torrentError) {
         return;
       }
       setIsTorrentStarting(true);
-      lastStartedMagnetRef.current = src;
-      aegisShield.setMonitoringEnabled(false); 
-      setActualSrc(''); 
+      setHasCanPlay(false);
+      lastStartedKeyRef.current = startKey;
+      aegisShield.setMonitoringEnabled(false);
+      setActualSrc('');
 
       const fetchAndStart = async () => {
         handshakeStartTime.current = Date.now();
         try {
           const enginePromise = startTorrent(
-            src, 
-            Number(season), 
-            Number(episode), 
-            bufferStrategy, 
+            src,
+            Number(season),
+            Number(episode),
+            bufferStrategy,
             selectedFileIndex,
-            selectedAudioTrackIndex ?? undefined
+            selectedAudioTrackIndex ?? undefined,
+            fastMagnetTimeout
+              ? { noPeerTimeoutMs: 5500, readyTimeoutMs: 10000 }
+              : { noPeerTimeoutMs: 15000, readyTimeoutMs: 25000 }
           );
 
+          const handshakeLimitMs = fastMagnetTimeout ? 12000 : 28000;
           const timeoutPromise = new Promise<never>((_, reject) => {
             handshakeTimer = setTimeout(() => {
-              reject(new Error('Torrent handshake timed out (28s)'));
-            }, 28000);
+              reject(new Error(`Torrent handshake timed out (${Math.round(handshakeLimitMs / 1000)}s)`));
+            }, handshakeLimitMs);
           });
 
           const streamUrl = await Promise.race([enginePromise, timeoutPromise]);
@@ -220,18 +259,20 @@ export default function NativePlayer({
             handshakeTimer = null;
           }
 
-          if (isMounted && lastStartedMagnetRef.current === src) {
+          if (isMounted && lastStartedKeyRef.current === startKey) {
             if (streamUrl) {
               if (window.electron?.ipcRenderer?.log) {
                 const handshakeLatency = Date.now() - handshakeStartTime.current;
-                window.electron.ipcRenderer.log(`[NativePlayer] Torrent engine provided stream URL: ${streamUrl} in ${handshakeLatency}ms`);
+                window.electron.ipcRenderer.log(
+                  `[NativePlayer] Torrent engine provided stream URL: ${streamUrl} in ${handshakeLatency}ms`
+                );
               }
               setActualSrc(streamUrl);
               setIsTorrentStarting(false);
 
               getMetadata(src)
                 .then((meta) => {
-                  if (isMounted && lastStartedMagnetRef.current === src && meta) {
+                  if (isMounted && lastStartedKeyRef.current === startKey && meta) {
                     setMetadata(meta);
                   }
                 })
@@ -259,24 +300,43 @@ export default function NativePlayer({
 
       fetchAndStart();
     } else {
+      handshakeStartTime.current = Date.now();
       setIsTorrentStarting(false);
       setActualSrc(src);
-      lastStartedMagnetRef.current = null;
+      lastStartedKeyRef.current = null;
       aegisShield.setMonitoringEnabled(true);
     }
-    
+
     return () => {
       isMounted = false;
       if (handshakeTimer) {
         clearTimeout(handshakeTimer);
       }
-      if (typeof stopTorrent === 'function') {
-        stopTorrent();
+      lastStartedKeyRef.current = null;
+      if (isMagnet && typeof stopTorrent === 'function') {
+        void stopTorrent();
       }
     };
-  }, [src, startTorrent, getMetadata, stopTorrent, selectedFileIndex, selectedAudioTrackIndex, _tmdbId, season, episode, bufferStrategy, reportFatalOnce]);
+  }, [
+    src,
+    startTorrent,
+    getMetadata,
+    stopTorrent,
+    selectedFileIndex,
+    selectedAudioTrackIndex,
+    _tmdbId,
+    season,
+    episode,
+    bufferStrategy,
+    reportFatalOnce,
+    torrentError,
+    fastMagnetTimeout,
+  ]);
 
-  // 12s startup watchdog for resolved native streams (P2P HTTP bridge or Debrid HTTPS URL)
+  const isWebTorrentSwStream = actualSrc.startsWith('/webtorrent/');
+  const isBridgeStream = /\/stream\?.*magnet=/i.test(actualSrc);
+
+  // Startup watchdog: 32s for cold TCP/UDP torrent bridge swarms, 16s for Debrid/direct streams
   useEffect(() => {
     if (failoverTimeoutRef.current) {
       clearTimeout(failoverTimeoutRef.current);
@@ -287,12 +347,19 @@ export default function NativePlayer({
       return;
     }
 
+    const timeoutMs = isBridgeStream ? 32000 : 16000;
     failoverTimeoutRef.current = setTimeout(() => {
       if (!canPlayRef.current) {
-        console.warn('[NovaStream] Native stream startup timeout. Triggering failover...');
-        reportFatalOnce(new Error('Native stream startup timeout'));
+        console.warn(`[NovaStream] Native stream startup timeout (${timeoutMs}ms). Triggering failover...`);
+        reportFatalOnce(
+          new Error(
+            isBridgeStream
+              ? 'Torrent Bridge took too long to start streaming'
+              : 'Native stream startup timeout'
+          )
+        );
       }
-    }, 12000);
+    }, timeoutMs);
 
     return () => {
       if (failoverTimeoutRef.current) {
@@ -300,24 +367,14 @@ export default function NativePlayer({
         failoverTimeoutRef.current = null;
       }
     };
-  }, [actualSrc, isTorrentStarting, reportFatalOnce]);
+  }, [actualSrc, isTorrentStarting, isBridgeStream, reportFatalOnce]);
 
   useEffect(() => {
-    if (!isTorrentStarting) {
-      console.log('[NovaStream] Aegis Shield: Initializing Health Monitor for Source:', actualSrc);
-    }
-    
     const unsub = aegisShield.startMonitoring((status) => {
       setShieldStatus(status);
     });
     return unsub;
   }, [isTorrentStarting, actualSrc]);
-
-  useEffect(() => {
-    if (shieldStatus?.health === 'critical' && onToggleSource) {
-      onToggleSource(shieldStatus.recommendation);
-    }
-  }, [shieldStatus?.health, shieldStatus?.recommendation, onToggleSource]);
 
   const handleAudioTrackChange = (index: number) => {
     setSelectedAudioTrackIndex(index);
@@ -325,42 +382,50 @@ export default function NativePlayer({
 
   const lastHistoryUpdateRef = useRef<number>(0);
 
-  const updateHistory = React.useCallback((currentTime: number, duration: number, completed = false) => {
-    if (!contentId) return;
-    
-    // Throttle history updates to once every 10 seconds, unless completed
-    const now = Date.now();
-    if (!completed && now - lastHistoryUpdateRef.current < 10000) {
-      return;
+  const updateHistory = React.useCallback(
+    (currentTime: number, duration: number, completed = false) => {
+      if (!contentId) return;
+
+      // Throttle history updates to once every 10 seconds, unless completed
+      const now = Date.now();
+      if (!completed && now - lastHistoryUpdateRef.current < 10000) {
+        return;
+      }
+      lastHistoryUpdateRef.current = now;
+
+      addToWatchHistory({
+        contentId,
+        type: type as any,
+        title,
+        poster: poster || '',
+        backdrop: '',
+        currentTime: completed ? duration : currentTime,
+        duration: duration || 100,
+        season: type !== 'movie' ? Number(season) : undefined,
+        episode: type !== 'movie' ? Number(episode) : undefined,
+        genres,
+      });
+    },
+    [contentId, type, title, poster, season, episode, genres, addToWatchHistory]
+  );
+
+  // Always pass an explicit MIME type object for HTTP/Debrid/Bridge/SW URLs so Vidstack
+  // mounts the HTML5 <video> provider even for .mkv or extensionless CDN URLs.
+  const resolvedMediaSrc = React.useMemo(() => {
+    if (!actualSrc) return '';
+    if (/\.m3u8(\?|$)/i.test(actualSrc)) {
+      return { src: actualSrc, type: 'application/x-mpegurl' as const };
     }
-    lastHistoryUpdateRef.current = now;
-
-    addToWatchHistory({
-      contentId,
-      type: type as any,
-      title,
-      poster: poster || '',
-      backdrop: '', // No backdrop in props, but could be added if needed
-      currentTime: completed ? duration : currentTime,
-      duration: duration || 100,
-      season: type !== 'movie' ? Number(season) : undefined,
-      episode: type !== 'movie' ? Number(episode) : undefined,
-      genres,
-    });
-  }, [contentId, type, title, poster, season, episode, genres, addToWatchHistory]);
-
-  const isWebTorrentSwStream = actualSrc.startsWith('/webtorrent/');
-  const isBridgeStream = /\/stream\?.*magnet=/i.test(actualSrc);
-  const resolvedMediaSrc = !actualSrc
-    ? ''
-    : isWebTorrentSwStream || isBridgeStream
-      ? {
-          src: actualSrc,
-          type: (actualSrc.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4') as
-            | 'video/webm'
-            | 'video/mp4',
-        }
-      : actualSrc;
+    if (/\.mpd(\?|$)/i.test(actualSrc)) {
+      return { src: actualSrc, type: 'application/dash+xml' as const };
+    }
+    return {
+      src: actualSrc,
+      type: (/\.webm(\?|$)/i.test(actualSrc) ? 'video/webm' : 'video/mp4') as
+        | 'video/webm'
+        | 'video/mp4',
+    };
+  }, [actualSrc]);
 
   return (
     <div
@@ -372,23 +437,40 @@ export default function NativePlayer({
         ref={playerRef}
         src={resolvedMediaSrc}
         className={cn(
-          "w-full h-full bg-black overflow-hidden [&_video]:max-h-full [&_video]:max-w-full [&_video]:object-contain transition-all duration-700",
-          visualBoost && "brightness-110 contrast-110 saturate-[1.1]"
+          'w-full h-full bg-black overflow-hidden [&_video]:w-full [&_video]:h-full [&_video]:max-h-full [&_video]:max-w-full [&_video]:object-contain transition-all duration-700',
+          visualBoost && 'brightness-110 contrast-110 saturate-[1.1]'
         )}
-        crossOrigin={isWebTorrentSwStream ? undefined : 'anonymous'}
+        // Only send crossOrigin='anonymous' for CORS-enabled torrent-bridge streams;
+        // third-party Debrid CDNs and /webtorrent/ SW URLs may fail under forced CORS.
+        crossOrigin={isBridgeStream ? 'anonymous' : undefined}
         autoPlay
+        onLoadedMetadata={() => {
+          applyInitialSeek();
+        }}
         onCanPlay={() => {
           const latency = Date.now() - handshakeStartTime.current;
           aegisShield.setHandshakeLatency(latency);
           aegisShield.setMonitoringEnabled(true);
           canPlayRef.current = true;
+          setHasCanPlay(true);
           if (failoverTimeoutRef.current) {
             clearTimeout(failoverTimeoutRef.current);
             failoverTimeoutRef.current = null;
           }
+          applyInitialSeek();
+          const playPromise = playerRef.current?.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch((err: any) => {
+              if (err?.name === 'NotAllowedError') {
+                setAutoplayBlocked(true);
+              }
+            });
+          }
         }}
         onPlaying={() => {
           canPlayRef.current = true;
+          setHasCanPlay(true);
+          setAutoplayBlocked(false);
           if (failoverTimeoutRef.current) {
             clearTimeout(failoverTimeoutRef.current);
             failoverTimeoutRef.current = null;
@@ -397,40 +479,66 @@ export default function NativePlayer({
         onLoadStart={() => {
           canPlayRef.current = false;
         }}
+        onEnded={() => {
+          const d = playerRef.current?.duration || playerRef.current?.state?.duration || 0;
+          lastHistoryUpdateRef.current = 0;
+          updateHistory(d, d, true);
+          onEnded?.();
+        }}
         onError={(event: any) => {
           if (isTorrentStarting) return;
           aegisShield.triggerCriticalFailover();
           reportFatalOnce(event);
         }}
       >
-        <MediaProvider>
-          {poster && <Poster src={poster} className="vds-poster" />}
+        <MediaProvider className="w-full h-full flex items-center justify-center">
+          {poster && (
+            <Poster
+              src={poster}
+              className="vds-poster absolute inset-0 w-full h-full object-contain bg-black opacity-0 data-[visible]:opacity-100 transition-opacity pointer-events-none"
+            />
+          )}
+          {subtitles.map((sub) => (
+            <Track
+              key={sub.url}
+              src={sub.url}
+              label={sub.label}
+              language={sub.language}
+              kind="subtitles"
+            />
+          ))}
         </MediaProvider>
-        
-        <MediaUI 
+
+        <MediaUI
           title={title}
           subTitle={subTitle}
           type={type}
-          isTorrent={src.startsWith('magnet:')}
+          isTorrent={src.startsWith('magnet:') || isWebTorrentSwStream || isBridgeStream}
           season={season}
           episode={episode}
           seasons={seasons}
+          episodeDetails={episodeDetails}
           onBack={onBack}
           isSaved={isSaved}
-          onToggleLibrary={() => isSaved ? removeFromLibrary(contentId) : addToLibrary({ 
-            contentId, 
-            title, 
-            poster: poster || '', 
-            backdrop: poster || '', 
-            type: type as any,
-            favorite: false,
-            genres,
-          })}
+          onToggleLibrary={() =>
+            isSaved
+              ? removeFromLibrary(contentId)
+              : addToLibrary({
+                  contentId,
+                  title,
+                  poster: poster || '',
+                  backdrop: poster || '',
+                  type: type as any,
+                  favorite: false,
+                  genres,
+                })
+          }
           onNext={onNext}
           onPrev={onPrev}
           onSeasonChange={onSeasonChange}
           onEpisodeChange={onEpisodeChange}
           shieldStatus={shieldStatus}
+          diagnosticsEnabled={diagnosticsEnabled}
           torrentStatus={torrentStatus}
           isLoungeOpen={isLoungeOpen}
           setIsLoungeOpen={setIsLoungeOpen}
@@ -456,9 +564,11 @@ export default function NativePlayer({
           onToggleSource={onToggleSource}
           onToggleTorrentFiles={() => setShowFileSelector(true)}
           updateHistory={updateHistory}
+          onProgress={onProgress}
         />
       </MediaPlayer>
 
+      {/* P2P Magnet Handshake Overlay */}
       {isTorrentStarting && (
         <div className="absolute inset-0 z-[150] bg-black/90 flex flex-col items-center justify-center p-6 text-center">
           <div className="w-8 h-8 border-2 border-primary/25 border-t-primary rounded-full animate-spin mb-5" />
@@ -484,6 +594,51 @@ export default function NativePlayer({
           </button>
         </div>
       )}
+
+      {/* Native HTTP / Bridge / SW Buffering Overlay */}
+      {!isTorrentStarting && Boolean(actualSrc) && !hasCanPlay && (
+        <div className="absolute inset-0 z-[140] bg-black/85 flex flex-col items-center justify-center p-6 text-center">
+          <div className="w-8 h-8 border-2 border-primary/25 border-t-primary rounded-full animate-spin mb-5" />
+          <h3 className="text-lg font-semibold tracking-tight text-white max-w-md truncate">
+            {title}
+          </h3>
+          {subTitle && (
+            <p className="text-xs font-medium text-zinc-400 uppercase tracking-widest mt-1">
+              {subTitle}
+            </p>
+          )}
+          <p className="text-sm text-zinc-300 mt-4">
+            {isBridgeStream
+              ? 'Connecting to BitTorrent swarm via Bridge...'
+              : 'Starting native stream...'}
+          </p>
+          <button
+            type="button"
+            onClick={() => reportFatalOnce(new Error('User skipped stream'))}
+            className="mt-6 px-4 py-2 rounded-sm border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-medium text-zinc-300 hover:text-white transition-colors"
+          >
+            Try next stream
+          </button>
+        </div>
+      )}
+
+      {/* Autoplay Blocked Click-to-Play Overlay */}
+      {autoplayBlocked && hasCanPlay && (
+        <div className="absolute inset-0 z-[145] bg-black/45 flex items-center justify-center">
+          <button
+            type="button"
+            onClick={() => {
+              setAutoplayBlocked(false);
+              void playerRef.current?.play()?.catch(() => {});
+            }}
+            aria-label="Click to play video"
+            className="flex items-center gap-3 px-7 py-4 rounded-full bg-white text-black font-bold text-sm shadow-2xl hover:scale-105 active:scale-95 transition-transform"
+          >
+            <Play size={20} className="fill-black" />
+            <span>Play</span>
+          </button>
+        </div>
+      )}
     </div>
   );
 }
@@ -494,9 +649,6 @@ function MediaUI(props: any) {
 
   React.useEffect(() => {
     if (player) {
-      // NovaStream: Give Vidstack a micro-task to fully initialize the $state proxy
-      // This is a known fix for 'this.$state[prop2] is not a function' errors.
-      // Buffer increased to 100ms for extra stability in Electron environments.
       const timer = setTimeout(() => {
         if (player && player.$state) {
           setIsProxyReady(true);
@@ -505,9 +657,9 @@ function MediaUI(props: any) {
       return () => clearTimeout(timer);
     }
   }, [player]);
-  
+
   if (!player || !isProxyReady) return null;
-  
+
   return <MediaUIInner {...props} />;
 }
 
@@ -525,6 +677,7 @@ function MediaUIInner({
   onSeasonChange,
   onEpisodeChange,
   shieldStatus,
+  diagnosticsEnabled,
   torrentStatus,
   isLoungeOpen,
   setIsLoungeOpen,
@@ -545,19 +698,20 @@ function MediaUIInner({
   setShowFileSelector,
   handleAudioTrackChange,
   selectedAudioTrackIndex,
-  src,
   onToggleSource,
   onToggleTorrentFiles,
   isSaved,
   onToggleLibrary,
   downloadUrl,
-  updateHistory
+  updateHistory,
+  onProgress,
 }: any) {
   const player = useMediaPlayer();
-  const remote = useMediaRemote(); // NovaStream: Do not pass player explicitly to avoid proxy timing issues
-  
+  const remote = useMediaRemote();
+
   const currentTime = useMediaState('currentTime');
   const duration = useMediaState('duration');
+  const bufferedEnd = useMediaState('bufferedEnd');
   const playing = useMediaState('playing');
   const qualities = useMediaState('qualities');
   const audioTracks = useMediaState('audioTracks');
@@ -569,8 +723,9 @@ function MediaUIInner({
 
   const [showControls, setShowControls] = useState(true);
   const controlsTimeout = useRef<NodeJS.Timeout | null>(null);
+  const lastStoreSyncRef = useRef<number>(0);
 
-  const handleMouseMove = () => {
+  const revealControls = React.useCallback(() => {
     setShowControls(true);
     if (controlsTimeout.current) clearTimeout(controlsTimeout.current);
     controlsTimeout.current = setTimeout(() => {
@@ -578,13 +733,84 @@ function MediaUIInner({
         setShowControls(false);
       }
     }, 3000);
-  };
+  }, [playing, showSettings, isLoungeOpen, showDialogueSearch, showXRay, showCast]);
 
+  // Sync playback state into playerStore (throttled ~500ms) + AegisShield real metrics
   useEffect(() => {
-    if (currentTime > 0 && duration > 0 && playing) {
+    const state = usePlayerStore.getState();
+    state.setPlaying(playing);
+    if (duration > 0 && Math.abs(state.duration - duration) > 0.5) {
+      state.setDuration(duration);
+    }
+
+    const now = Date.now();
+    if (now - lastStoreSyncRef.current >= 500 || (!playing && currentTime > 0)) {
+      lastStoreSyncRef.current = now;
+      if (Number.isFinite(currentTime) && Math.abs(state.currentTime - currentTime) > 0.25) {
+        state.setCurrentTime(currentTime);
+      }
+      if (duration > 0) {
+        onProgress?.({ currentTime, duration });
+      }
+    }
+
+    if (playing && duration > 0) {
+      const bufferedAhead = Math.max(0, (Number.isFinite(bufferedEnd) ? bufferedEnd : 0) - currentTime);
+      aegisShield.updateMetrics(bufferedAhead, 0);
       updateHistory(currentTime, duration);
     }
-  }, [currentTime, duration, playing, updateHistory]);
+  }, [currentTime, duration, bufferedEnd, playing, updateHistory, onProgress]);
+
+  // Native keyboard shortcuts (ignore inputs/textareas/contentEditable)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === 'INPUT' ||
+        target?.tagName === 'TEXTAREA' ||
+        target?.tagName === 'SELECT' ||
+        target?.isContentEditable;
+      if (isTyping || !player || e.metaKey || e.ctrlKey || e.altKey) return;
+
+      const key = e.key.toLowerCase();
+      if (e.key === ' ' || key === 'k') {
+        e.preventDefault();
+        if (playing) player.pause();
+        else void player.play()?.catch(() => {});
+        revealControls();
+      } else if (e.key === 'ArrowLeft' || key === 'j') {
+        e.preventDefault();
+        player.currentTime = Math.max(0, (player.currentTime || 0) - 10);
+        revealControls();
+      } else if (e.key === 'ArrowRight' || key === 'l') {
+        e.preventDefault();
+        const maxDur = player.duration || duration || 0;
+        const targetTime = (player.currentTime || 0) + 10;
+        player.currentTime = maxDur > 0 ? Math.min(maxDur, targetTime) : targetTime;
+        revealControls();
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        player.volume = Math.min(1, Number(((player.volume ?? 1) + 0.1).toFixed(2)));
+        player.muted = false;
+        revealControls();
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        player.volume = Math.max(0, Number(((player.volume ?? 1) - 0.1).toFixed(2)));
+        revealControls();
+      } else if (key === 'm') {
+        e.preventDefault();
+        player.muted = !muted;
+        revealControls();
+      } else if (key === 'f') {
+        e.preventDefault();
+        remote.toggleFullscreen();
+        revealControls();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [player, remote, playing, muted, duration, revealControls]);
 
   useEffect(() => {
     return () => {
@@ -592,14 +818,31 @@ function MediaUIInner({
     };
   }, []);
 
+  const handleBackdropClick = () => {
+    revealControls();
+    if (!canPlay || !player) return;
+    if (playing) player.pause();
+    else void player.play()?.catch(() => {});
+  };
+
+  const handleBackdropDoubleClick = () => {
+    if (!canPlay) return;
+    remote.toggleFullscreen();
+  };
+
+  const bufferedFraction = duration > 0 && Number.isFinite(bufferedEnd) ? Math.min(1, Math.max(0, bufferedEnd / duration)) : 0;
+
   return (
-    <div 
+    <div
       className="absolute inset-0 z-[100]"
-      onMouseMove={handleMouseMove}
-      onClick={() => setShowControls(true)}
+      onMouseMove={revealControls}
+      onClick={handleBackdropClick}
+      onDoubleClick={handleBackdropDoubleClick}
     >
-      <AegisShieldOverlay 
-        status={shieldStatus} 
+      <AegisShieldOverlay
+        status={shieldStatus}
+        diagnosticsEnabled={diagnosticsEnabled}
+        isTorrent={isTorrent}
         torrentStatus={torrentStatus}
         show={showControls}
       />
@@ -610,6 +853,7 @@ function MediaUIInner({
         subTitle={subTitle}
         currentTime={currentTime}
         duration={duration}
+        buffered={bufferedFraction}
         isPaused={!playing}
         volume={volume}
         isMuted={muted}
@@ -626,7 +870,8 @@ function MediaUIInner({
         onPrev={onPrev}
         onTogglePlay={() => {
           if (!canPlay || !player) return;
-          playing ? player.pause() : player.play();
+          if (playing) player.pause();
+          else void player.play()?.catch(() => {});
         }}
         onSeek={(time) => {
           if (!canPlay || !player) return;
@@ -675,7 +920,7 @@ function MediaUIInner({
         onToggleTorrentFiles={onToggleTorrentFiles}
       />
 
-      <SkipOverlay 
+      <SkipOverlay
         currentTime={currentTime}
         duration={duration}
         onSkip={(seconds) => {
@@ -684,14 +929,14 @@ function MediaUIInner({
         }}
       />
 
-      <XRayOverlay 
+      <XRayOverlay
         show={showXRay}
         onClose={() => setShowXRay(false)}
         cast={cast}
-        trivia={["Production was filmed in 4K high-fidelity.", "Director requested a custom HSL color palette."]}
+        trivia={['Production was filmed in 4K high-fidelity.', 'Director requested a custom HSL color palette.']}
       />
 
-      <DialogueSearch 
+      <DialogueSearch
         show={showDialogueSearch}
         onClose={() => setShowDialogueSearch(false)}
         onJump={(time) => {
@@ -705,30 +950,40 @@ function MediaUIInner({
       <SettingsOverlay
         show={showSettings}
         onClose={() => setShowSettings(false)}
-        tracks={textTracks.map(t => ({
+        tracks={textTracks.map((t) => ({
           label: t.label,
           language: t.language ?? 'en',
           active: t.mode === 'showing',
         }))}
-        audioTracks={isTorrent && metadata?.audioTracks?.length > 0 
-          ? metadata.audioTracks.map((t: any, idx: number) => ({
-              label: typeof t === 'string' ? t : `${t.language.toUpperCase()} (${t.codec}${t.channels ? ` ${t.channels}ch` : ''})`,
-              language: typeof t === 'string' ? (t.toLowerCase().includes('eng') ? 'en' : 'unknown') : t.language,
-              active: selectedAudioTrackIndex === idx || (selectedAudioTrackIndex === null && idx === 0)
-            }))
-          : audioTracks.map(t => ({
-              label: t.label,
-              language: t.language ?? 'en',
-              active: t.selected,
-            }))
+        audioTracks={
+          isTorrent && metadata?.audioTracks?.length > 0
+            ? metadata.audioTracks.map((t: any, idx: number) => ({
+                label:
+                  typeof t === 'string'
+                    ? t
+                    : `${t.language.toUpperCase()} (${t.codec}${t.channels ? ` ${t.channels}ch` : ''})`,
+                language:
+                  typeof t === 'string'
+                    ? t.toLowerCase().includes('eng')
+                      ? 'en'
+                      : 'unknown'
+                    : t.language,
+                active:
+                  selectedAudioTrackIndex === idx || (selectedAudioTrackIndex === null && idx === 0),
+              }))
+            : audioTracks.map((t) => ({
+                label: t.label,
+                language: t.language ?? 'en',
+                active: t.selected,
+              }))
         }
-        qualities={qualities.map(q => ({
+        qualities={qualities.map((q) => ({
           label: `${q.height}p`,
           height: q.height,
           active: q.selected,
         }))}
         playbackSpeed={playbackRate}
-        onTrackChange={idx => {
+        onTrackChange={(idx) => {
           if (idx === -1) {
             remote.changeTextTrackMode(-1, 'disabled');
           } else {
@@ -736,8 +991,8 @@ function MediaUIInner({
           }
         }}
         onAudioTrackChange={handleAudioTrackChange}
-        onQualityChange={idx => remote.changeQuality(idx)}
-        onSpeedChange={v => remote.changePlaybackRate(v)}
+        onQualityChange={(idx) => remote.changeQuality(idx)}
+        onSpeedChange={(v) => remote.changePlaybackRate(v)}
       />
 
       <AnimatePresence>
@@ -758,41 +1013,64 @@ function MediaUIInner({
         isOpen={showCast}
         onClose={() => setShowCast(false)}
         devices={castDevices}
-        onSelect={device => console.log('Casting to:', device)}
+        onSelect={(device) => console.log('Casting to:', device)}
         isScanning={false}
       />
     </div>
   );
 }
 
-function AegisShieldOverlay({ status, torrentStatus, show }: { status: ShieldStatus | null, torrentStatus: any, show: boolean }) {
-  if (!show && !status) return null;
-  
+function AegisShieldOverlay({
+  status,
+  diagnosticsEnabled,
+  isTorrent,
+  torrentStatus,
+  show,
+}: {
+  status: ShieldStatus | null;
+  diagnosticsEnabled: boolean;
+  isTorrent: boolean;
+  torrentStatus: any;
+  show: boolean;
+}) {
+  const showFullDiagnostics = diagnosticsEnabled && status;
+  const showP2PPill = isTorrent && torrentStatus && torrentStatus.peers > 0 && show;
+
+  if (!showFullDiagnostics && !showP2PPill) return null;
+
   return (
-    <div className={cn(
-      "absolute top-8 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-3 transition-opacity duration-500",
-      show || (status && status.health !== 'optimal') ? "opacity-100" : "opacity-0"
-    )}>
-      {status && (
-        <div className={cn(
-          "flex items-center gap-3 animate-in slide-in-from-top duration-700",
-          status.health === 'optimal' ? "text-emerald-400" :
-          status.health === 'degraded' ? "text-amber-400" :
-          "text-rose-400"
-        )}>
+    <div
+      className={cn(
+        'absolute top-20 left-1/2 -translate-x-1/2 z-50 flex flex-col items-center gap-2 transition-opacity duration-500 pointer-events-none',
+        show ? 'opacity-100' : 'opacity-0'
+      )}
+    >
+      {showFullDiagnostics && (
+        <div
+          className={cn(
+            'flex items-center gap-3',
+            status.health === 'optimal'
+              ? 'text-emerald-400'
+              : status.health === 'degraded'
+                ? 'text-amber-400'
+                : 'text-rose-400'
+          )}
+        >
           <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/60 border border-white/10 shadow-2xl">
             <div className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
             <span className="text-[11px] font-bold text-white/90 tracking-widest uppercase">Aegis Active</span>
           </div>
           <div className="px-3 py-1.5 rounded-full bg-black/60 border border-white/10 shadow-2xl">
-            <span className="text-[11px] font-bold text-white/70 tracking-widest uppercase">{status.health}</span>
+            <span className="text-[11px] font-bold text-white/70 tracking-widest uppercase">
+              {status.health} · {Math.round(status.bufferedDuration)}s buf
+            </span>
           </div>
         </div>
       )}
-      
-      {torrentStatus && (
-        <div className="px-3 py-1.5 bg-white/5 border border-white/10 rounded-lg backdrop-blur-md text-[9px] text-white/40 font-mono uppercase tracking-tighter">
-          Seeds: {torrentStatus.numPeers} • Down: {(torrentStatus.downloadSpeed / 1024 / 1024).toFixed(1)} MB/s
+
+      {showP2PPill && (
+        <div className="px-3 py-1 bg-black/60 border border-white/10 rounded-full backdrop-blur-md text-[10px] text-zinc-200 font-mono uppercase tracking-wider tabular-nums">
+          Peers: {torrentStatus.peers} · Down: {(torrentStatus.downloadSpeed / 1024 / 1024).toFixed(2)} MB/s
         </div>
       )}
     </div>

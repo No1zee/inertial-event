@@ -301,14 +301,16 @@ export function TorrentsDrawer({
                 <div className="flex items-center gap-2 text-xs min-w-0">
                   <ShieldCheck
                     size={15}
-                    className={cn('shrink-0', hasDebrid ? 'text-emerald-400' : 'text-zinc-500')}
+                    className={cn('shrink-0', hasDebrid || hasBridge ? 'text-emerald-400' : 'text-zinc-500')}
                   />
-                  <span className={cn('truncate', hasDebrid || canBrowserP2P ? 'text-emerald-300' : 'text-zinc-300')}>
+                  <span className={cn('truncate', hasDebrid || hasBridge || canBrowserP2P ? 'text-emerald-300' : 'text-zinc-300')}>
                     {hasDebrid
                       ? `${activeProviderLabel} connected · Native HTTPS streaming`
-                      : canBrowserP2P
-                        ? 'Browser P2P ready (WebRTC) · Click any torrent to stream, or connect Debrid for wider swarms'
-                        : 'Browser mode · Connect Debrid (free tiers) or open Magnet'}
+                      : hasBridge
+                        ? 'Torrent Bridge connected · Full TCP/UDP streaming'
+                        : canBrowserP2P
+                          ? 'Browser P2P ready (WebRTC) · Click any torrent to stream, or connect Debrid for wider swarms'
+                          : 'Browser mode · Connect Debrid (free tiers) or open Magnet'}
                   </span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
@@ -541,7 +543,17 @@ export function TorrentsDrawer({
                       ) : (
                         <Play size={13} className="fill-black" />
                       )}
-                      <span>{isElectron ? 'Stream P2P' : hasDebrid ? 'Play' : canBrowserP2P ? 'Stream P2P' : 'Stream'}</span>
+                      <span>
+                        {isElectron
+                          ? 'Stream P2P'
+                          : hasDebrid
+                            ? 'Play'
+                            : hasBridge
+                              ? 'Play via Bridge'
+                              : canBrowserP2P
+                                ? 'Stream P2P'
+                                : 'Stream'}
+                      </span>
                     </button>
                   </div>
 
@@ -565,16 +577,44 @@ export function TorrentsDrawer({
                   </div>
 
                   {rowStatus && (
-                    <p
+                    <div
                       className={cn(
-                        'text-[11px] leading-snug px-2.5 py-1.5 rounded-lg',
+                        'flex items-center justify-between gap-2 text-[11px] leading-snug px-2.5 py-1.5 rounded-lg',
                         rowStatus.kind === 'error'
                           ? 'bg-red-500/10 text-red-300'
                           : 'bg-white/5 text-zinc-300'
                       )}
                     >
-                      {rowStatus.text}
-                    </p>
+                      <span>{rowStatus.text}</span>
+                      {hasDebrid && hasBridge && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const url = buildBridgeStreamUrl({
+                              magnet: torrent.magnet,
+                              season,
+                              episode,
+                              fileIdx: torrent.fileIdx,
+                            });
+                            if (!url) return;
+                            window.dispatchEvent(
+                              new CustomEvent('AG_PLAY_DIRECT_SOURCE', {
+                                detail: {
+                                  url,
+                                  type: 'mp4',
+                                  quality: torrent.quality,
+                                  provider: `${torrent.provider} Bridge · ${torrent.quality}`,
+                                },
+                              })
+                            );
+                            onClose();
+                          }}
+                          className="shrink-0 px-2.5 py-1 rounded-md bg-white/15 hover:bg-primary text-white hover:text-black font-semibold transition-colors"
+                        >
+                          Play via Bridge
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
               );

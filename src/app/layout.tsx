@@ -56,7 +56,7 @@ const raleway = Raleway({
 });
 
 const ptsans = PT_Sans({
-  weight: ['400', '700'],
+  weight: '700',
   subsets: ['latin'],
   variable: '--font-ptsans',
   display: 'swap',

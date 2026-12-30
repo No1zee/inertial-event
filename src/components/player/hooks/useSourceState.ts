@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { toast } from 'sonner';
 import { useLocalDataStore } from '@/lib/stores/localDataStore';
 import { useUserPreferencesStore, useActiveSource, usePlayerPreferences } from '@/lib/stores/preferencesStore';
 import { usePlayerActions, usePlayerStore } from '@/lib/stores/playerStore';
@@ -17,6 +18,7 @@ import {
 import { isBrowserWebTorrentSupported } from '@/lib/torrent/browserTorrentEngine';
 import {
   buildBridgeStreamUrl,
+  getEffectiveTorrentBridgeConfig,
   getEffectiveTorrentBridgeUrl,
 } from '@/lib/torrent/bridgeConfig';
 import { useThemeStore } from '@/lib/stores/themeStore';
@@ -175,7 +177,6 @@ function makeTimeoutSignal(baseSignal: AbortSignal, ms: number): AbortSignal {
     : timeout;
 }
 
-export const TORRENTS_ONLY_MODE = true;
 const MAX_AUTO_TORRENT_CANDIDATES = 5;
 const MAX_NATIVE_FAILOVER_RETRIES = 4;
 
@@ -203,14 +204,21 @@ export function useSourceState({
 
   const [sessionSourceId, setSessionSourceId] = useState<string>(preferredStartSourceId);
   const [failoverAttempt, setFailoverAttempt] = useState<number>(0);
+  const [forceEmbedForSession, setForceEmbedForSession] = useState<boolean>(false);
   const failoverAttemptRef = useRef<number>(0);
   const nativeFailoverCountRef = useRef<number>(0);
+  const userOverrodeSourceRef = useRef<boolean>(false);
+  const autoResolveAbortRef = useRef<AbortController | null>(null);
   const preferTorrentsRef = useRef<boolean>(playerPrefs.preferTorrents);
   preferTorrentsRef.current = playerPrefs.preferTorrents;
 
+  const torrentsOnlyActive = playerPrefs.torrentsOnlyMode && !forceEmbedForSession;
+  const torrentsOnlyActiveRef = useRef<boolean>(torrentsOnlyActive);
+  torrentsOnlyActiveRef.current = torrentsOnlyActive;
+
   const shouldHoldForTorrentFirst = () => {
     if (typeof window === 'undefined' || initialSource) return false;
-    if (TORRENTS_ONLY_MODE) return true;
+    if (playerPrefs.torrentsOnlyMode) return true;
     if (!preferTorrentsRef.current) return false;
     if (window.electron) return true;
     const debrid = readDebridConfig();
@@ -222,7 +230,7 @@ export function useSourceState({
 
   const [isAutoResolvingDirect, setIsAutoResolvingDirect] = useState<boolean>(() => {
     if (typeof window === 'undefined' || initialSource) return false;
-    if (TORRENTS_ONLY_MODE) return true;
+    if (playerPrefs.torrentsOnlyMode) return true;
     if (!playerPrefs.preferTorrents) return false;
     if (window.electron) return true;
     const debrid = readDebridConfig();
@@ -246,6 +254,7 @@ export function useSourceState({
   const [selectedEmbedUrl, setSelectedEmbedUrl] = useState<string | null>(null);
   const [hasFailedNative, setHasFailedNative] = useState<boolean>(false);
   const [lastNativeError, setLastNativeError] = useState<string | null>(null);
+  const [isAutoWebRtcAttempt, setIsAutoWebRtcAttempt] = useState<boolean>(false);
   const [torrentRetryNonce, setTorrentRetryNonce] = useState<number>(0);
 
   const effectiveSource: StreamingSource = useMemo(
@@ -255,6 +264,8 @@ export function useSourceState({
 
   // Reset identity-linked state when content changes
   useEffect(() => {
+    userOverrodeSourceRef.current = false;
+    setForceEmbedForSession(false);
     setSessionSourceId(preferredStartSourceId);
     failoverAttemptRef.current = 0;
     nativeFailoverCountRef.current = 0;
@@ -272,6 +283,7 @@ export function useSourceState({
     setBackendSources([]);
     setHasFailedNative(false);
     setLastNativeError(null);
+    setIsAutoWebRtcAttempt(false);
     setAnimeEndpoint(null);
     setIsAutoResolvingDirect(shouldHoldForTorrentFirst());
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -310,7 +322,7 @@ export function useSourceState({
     };
   }, [type, content?.title, episode, effectiveSource.id, playerPrefs.audioLanguage]);
 
-  // Immediate t=0ms embed URL for the active verified server
+  // Immediate t=0ms embed URL for the active verified server (never depend on live currentTime!)
   const memoizedUrl = useMemo(() => {
     return buildEmbedUrl(effectiveSource.id, {
       tmdbId,
@@ -350,13 +362,14 @@ export function useSourceState({
   const src = selectedEmbedUrl || activeSourceUrl || memoizedUrl;
 
   const isNativeSource = useMemo(() => {
-    if (selectedEmbedUrl) return false;
+    if (selectedEmbedUrl || forceEmbedForSession) return false;
 
     if (initialSource) {
       if (
         initialSource.startsWith('magnet:') ||
         initialSource.includes('.m3u8') ||
-        initialSource.includes('.mp4')
+        initialSource.includes('.mp4') ||
+        /\/stream\?.*magnet=/i.test(initialSource)
       ) {
         return true;
       }
@@ -373,10 +386,11 @@ export function useSourceState({
 
     const isMagnet = url.startsWith('magnet:');
     const isDirectStream = /\.(m3u8|mp4|mkv|webm|avi|mov|ts|m4s)(\?|$)/i.test(url);
+    const isBridgeStream = /\/stream\?.*magnet=/i.test(url);
     const isLocalStream = url.startsWith('http://localhost:') || url.startsWith('http://127.0.0.1:');
 
-    return isMagnet || isDirectStream || isLocalStream;
-  }, [selectedEmbedUrl, activeSourceUrl, directResult, initialSource]);
+    return isMagnet || isDirectStream || isBridgeStream || isLocalStream;
+  }, [selectedEmbedUrl, forceEmbedForSession, activeSourceUrl, directResult, initialSource]);
 
   const isYouTubeSource = useMemo(() => {
     const url = src?.toLowerCase() || '';
@@ -410,9 +424,14 @@ export function useSourceState({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tmdbId, season, episode, type, src, loadMedia, resetPlayer]);
 
-  // Unified strict Torrent-First orchestration (Electron P2P + Web Debrid)
+  // Unified 4-tier waterfall: Debrid -> Torrent Bridge -> Browser WebRTC P2P -> Streaming Servers
   useEffect(() => {
-    if (initialSource || !playerPrefs.preferTorrents) {
+    if (
+      initialSource ||
+      userOverrodeSourceRef.current ||
+      forceEmbedForSession ||
+      (!playerPrefs.preferTorrents && !playerPrefs.torrentsOnlyMode)
+    ) {
       setIsAutoResolvingDirect(false);
       return;
     }
@@ -423,9 +442,10 @@ export function useSourceState({
 
     let cancelled = false;
     const controller = new AbortController();
+    autoResolveAbortRef.current = controller;
 
     const applyNativeList = (nativeItems: SourceItem[], subtitles?: DirectSource['subtitles']) => {
-      if (nativeItems.length === 0 || cancelled) return false;
+      if (nativeItems.length === 0 || cancelled || userOverrodeSourceRef.current) return false;
       setBackendSources(nativeItems);
       setHasFailedNative(false);
       setDirectResult({
@@ -439,7 +459,7 @@ export function useSourceState({
       return true;
     };
 
-    const lookupRankedTorrents = async (): Promise<TorrentItem[]> => {
+    const lookupRankedTorrents = async (skipScrape: boolean): Promise<TorrentItem[]> => {
       if (!hasNumericId) return [];
       const params = new URLSearchParams({
         id: cleanId,
@@ -447,10 +467,13 @@ export function useSourceState({
         season: String(season),
         episode: String(episode),
       });
+      if (skipScrape) {
+        params.set('skipScrape', '1');
+      }
       const res = await fetch(`/api/torrents?${params.toString()}`, {
-        signal: makeTimeoutSignal(controller.signal, 7000),
+        signal: makeTimeoutSignal(controller.signal, 10000),
       });
-      if (!res.ok || cancelled) return [];
+      if (!res.ok || cancelled || userOverrodeSourceRef.current) return [];
       const data = (await res.json().catch(() => null)) as {
         imdbId?: string | null;
         sources?: TorrentItem[];
@@ -459,14 +482,14 @@ export function useSourceState({
 
       let sources = Array.isArray(data?.sources) ? data.sources : [];
       const activeProviders = Array.isArray(data?.activeProviders) ? data.activeProviders : [];
-      if (data?.imdbId && !activeProviders.includes('Torrentio') && !cancelled) {
+      if (data?.imdbId && !activeProviders.includes('Torrentio') && !cancelled && !userOverrodeSourceRef.current) {
         const directTorrentio = await fetchTorrentioDirect(
           data.imdbId,
           type,
           Number(season),
           Number(episode)
         );
-        if (directTorrentio.length > 0 && !cancelled) {
+        if (directTorrentio.length > 0 && !cancelled && !userOverrodeSourceRef.current) {
           sources = mergeAndDedupeTorrents(sources, directTorrentio);
         }
       }
@@ -507,11 +530,11 @@ export function useSourceState({
         })();
 
         const [torrentsResult, optimizerResult] = await Promise.allSettled([
-          lookupRankedTorrents(),
+          lookupRankedTorrents(true),
           optimizerPromise,
         ]);
 
-        if (cancelled) return;
+        if (cancelled || userOverrodeSourceRef.current) return;
 
         const rankedTorrents =
           torrentsResult.status === 'fulfilled'
@@ -553,6 +576,11 @@ export function useSourceState({
     };
 
     const runWebTorrentFirst = async () => {
+      if (userOverrodeSourceRef.current) {
+        setIsAutoResolvingDirect(false);
+        return;
+      }
+
       if (!hasNumericId) {
         setIsAutoResolvingDirect(false);
         return;
@@ -568,29 +596,43 @@ export function useSourceState({
 
       if (!effectiveProvider) {
         effectiveProvider = await fetchServerDebridCapability();
-        if (cancelled) return;
+        if (cancelled || userOverrodeSourceRef.current) return;
       }
 
-      const bridgeUrl = getEffectiveTorrentBridgeUrl();
+      const bridgeConfig = getEffectiveTorrentBridgeConfig();
+      const bridgeUrl = bridgeConfig.url;
       const canBrowserP2P = isBrowserWebTorrentSupported();
 
       if (!effectiveProvider && !bridgeUrl && !canBrowserP2P) {
+        if (torrentsOnlyActiveRef.current) {
+          setLastNativeError(
+            'This browser does not support WebRTC P2P. Connect a Torrent Bridge or free Debrid key in Settings.'
+          );
+        }
         setIsAutoResolvingDirect(false);
         return;
       }
 
       setIsAutoResolvingDirect(true);
       try {
-        const allCandidates = await lookupRankedTorrents();
-        if (allCandidates.length === 0 || cancelled) return;
+        const skipScrape = Boolean(effectiveProvider || bridgeUrl);
+        const allCandidates = await lookupRankedTorrents(skipScrape);
+        if (cancelled || userOverrodeSourceRef.current) return;
 
-        // 1. Try instant cached Debrid stream first if configured
+        if (allCandidates.length === 0) {
+          if (torrentsOnlyActiveRef.current) {
+            setLastNativeError('No indexed torrents were found for this title.');
+          }
+          return;
+        }
+
+        // Tier 1: Instant cached Debrid stream if configured
         if (effectiveProvider) {
           const totalBudgetDeadline = Date.now() + 9000;
           const providerLabel = getDebridProviderMeta(effectiveProvider)?.label || effectiveProvider;
 
           for (const candidate of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
-            if (cancelled) return;
+            if (cancelled || userOverrodeSourceRef.current) return;
             const remainingMs = totalBudgetDeadline - Date.now();
             if (remainingMs <= 500) break;
 
@@ -611,29 +653,31 @@ export function useSourceState({
                   magnet: candidate.magnet,
                   provider: effectiveProvider,
                   fileIdx: candidate.fileIdx,
+                  season: type === 'movie' ? undefined : Number(season),
+                  episode: type === 'movie' ? undefined : Number(episode),
                   onlyIfCached: true,
                 }),
                 signal: makeTimeoutSignal(controller.signal, attemptTimeoutMs),
               });
 
               if (resolveRes.status === 401) {
-                // Invalid API key — stop probing Debrid and fall through to Bridge / Browser P2P
                 break;
               }
-              if (!resolveRes.ok || cancelled) continue;
+              if (!resolveRes.ok || cancelled || userOverrodeSourceRef.current) continue;
 
               const data = (await resolveRes.json().catch(() => null)) as {
                 status?: string;
                 url?: string;
               } | null;
 
-              if (!cancelled && data?.status === 'ready' && typeof data.url === 'string') {
+              if (!cancelled && !userOverrodeSourceRef.current && data?.status === 'ready' && typeof data.url === 'string') {
                 const directItem: SourceItem = {
                   url: data.url,
                   type: 'mp4',
                   quality: candidate.quality,
                   provider: `${providerLabel} · ${candidate.quality}`,
                 };
+                setIsAutoWebRtcAttempt(false);
                 applyNativeList([directItem]);
                 return;
               }
@@ -643,42 +687,71 @@ export function useSourceState({
           }
         }
 
-        // 2. TCP/UDP Torrent-to-HTTP Range Bridge (plays all standard BitTorrent swarms natively in <video>)
-        if (!cancelled && bridgeUrl) {
-          const bridgeItems: SourceItem[] = [];
-          for (const t of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
-            const streamUrl = buildBridgeStreamUrl({
-              magnet: t.magnet,
-              season: type === 'movie' ? undefined : season,
-              episode: type === 'movie' ? undefined : episode,
-              fileIdx: t.fileIdx,
+        // Tier 2: TCP/UDP Torrent-to-HTTP Range Bridge (with quick 1500ms health probe)
+        if (!cancelled && !userOverrodeSourceRef.current && bridgeUrl) {
+          let bridgeReachable = false;
+          try {
+            const healthUrl = bridgeConfig.token
+              ? `${bridgeUrl}/health?token=${encodeURIComponent(bridgeConfig.token)}`
+              : `${bridgeUrl}/health`;
+            const healthRes = await fetch(healthUrl, {
+              signal: makeTimeoutSignal(controller.signal, 1500),
             });
-            if (streamUrl) {
-              bridgeItems.push({
-                url: streamUrl,
-                type: 'mp4',
-                quality: t.quality,
-                provider: `${t.provider} Bridge · ${t.quality}`,
-                size: t.size,
-                seeders: String(t.seeders || 0),
-              });
+            if (healthRes.ok) {
+              const healthData = (await healthRes.json().catch(() => null)) as {
+                ok?: boolean;
+                authRequired?: boolean;
+                authorized?: boolean;
+              } | null;
+              bridgeReachable =
+                Boolean(healthData?.ok) &&
+                !(healthData?.authRequired && healthData?.authorized === false);
             }
+          } catch {
+            bridgeReachable = false;
           }
 
-          if (bridgeItems.length > 0) {
-            setLastNativeError(null);
-            applyNativeList(bridgeItems);
-            return;
+          if (cancelled || userOverrodeSourceRef.current) return;
+
+          if (bridgeReachable) {
+            const bridgeItems: SourceItem[] = [];
+            for (const t of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
+              const streamUrl = buildBridgeStreamUrl({
+                magnet: t.magnet,
+                season: type === 'movie' ? undefined : season,
+                episode: type === 'movie' ? undefined : episode,
+                fileIdx: t.fileIdx,
+                bridgeConfig,
+              });
+              if (streamUrl) {
+                bridgeItems.push({
+                  url: streamUrl,
+                  type: 'mp4',
+                  quality: t.quality,
+                  provider: `${t.provider} Bridge · ${t.quality}`,
+                  size: t.size,
+                  seeders: String(t.seeders || 0),
+                });
+              }
+            }
+
+            if (bridgeItems.length > 0) {
+              setLastNativeError(null);
+              setIsAutoWebRtcAttempt(false);
+              applyNativeList(bridgeItems);
+              return;
+            }
+          } else if (!torrentsOnlyActiveRef.current) {
+            toast.warning('Torrent Bridge unreachable — falling back');
           }
         }
 
-        // 3. Fall through to direct Browser WebTorrent P2P using ONLY confirmed WebRTC-seeded torrents
-        // (avoids dead waits when 0 of the 30 torrents have WebRTC peers)
-        if (!cancelled && canBrowserP2P) {
-          const webRtcCandidates = rankBrowserP2PTorrents(
-            allCandidates,
-            playerPrefs.defaultQuality
-          ).slice(0, MAX_AUTO_TORRENT_CANDIDATES);
+        // Tier 3: Direct Browser WebRTC P2P using confirmed WebRTC-seeded torrents
+        if (!cancelled && !userOverrodeSourceRef.current && canBrowserP2P) {
+          const rankedRtc = rankBrowserP2PTorrents(allCandidates, playerPrefs.defaultQuality);
+          const webRtcCandidates = torrentsOnlyActiveRef.current
+            ? rankedRtc.slice(0, MAX_AUTO_TORRENT_CANDIDATES)
+            : rankedRtc.filter((t) => (t.webrtcSeeders || 0) >= 2).slice(0, 1);
 
           if (webRtcCandidates.length > 0) {
             const p2pItems: SourceItem[] = webRtcCandidates.map((t) => ({
@@ -690,15 +763,22 @@ export function useSourceState({
               seeders: String(t.webrtcSeeders || t.webrtcPeers || t.seeders || 0),
             }));
             setLastNativeError(null);
+            setIsAutoWebRtcAttempt(!torrentsOnlyActiveRef.current);
             applyNativeList(p2pItems);
-          } else if (TORRENTS_ONLY_MODE) {
-            setLastNativeError(
-              'None of the indexed torrents have active WebRTC browser peers right now. Connect a Torrent Bridge or free Debrid key in Settings to stream all TCP/UDP torrents.'
-            );
+            return;
           }
         }
+
+        // Tier 4: Streaming servers (default when Torrents-Only is off), else surface clear error
+        if (torrentsOnlyActiveRef.current && !cancelled && !userOverrodeSourceRef.current) {
+          setLastNativeError(
+            bridgeUrl
+              ? 'Torrent Bridge is unreachable and no WebRTC browser peers are active. Check Settings or play via Streaming Server.'
+              : 'None of the indexed torrents have active WebRTC browser peers right now. Connect a Torrent Bridge or free Debrid key in Settings, or play via Streaming Server.'
+          );
+        }
       } catch (err) {
-        if (TORRENTS_ONLY_MODE && !cancelled) {
+        if (torrentsOnlyActiveRef.current && !cancelled && !userOverrodeSourceRef.current) {
           setLastNativeError(
             err instanceof Error ? err.message : 'Failed to look up torrent sources.'
           );
@@ -719,6 +799,9 @@ export function useSourceState({
     return () => {
       cancelled = true;
       controller.abort();
+      if (autoResolveAbortRef.current === controller) {
+        autoResolveAbortRef.current = null;
+      }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
@@ -728,9 +811,11 @@ export function useSourceState({
     type,
     initialSource,
     playerPrefs.preferTorrents,
+    playerPrefs.torrentsOnlyMode,
     playerPrefs.defaultQuality,
     playerPrefs.audioLanguage,
     globalPrefs.av1MasterStream,
+    forceEmbedForSession,
     torrentRetryNonce,
   ]);
 
@@ -765,6 +850,7 @@ export function useSourceState({
       const { updateMediaSource } = usePlayerStore.getState();
 
       if (isNative) {
+        setForceEmbedForSession(false);
         setActiveSourceUrl(source.url);
         setSelectedEmbedUrl(null);
         setDirectResult({
@@ -776,6 +862,7 @@ export function useSourceState({
         setHasFailedNative(false);
         setLastNativeError(null);
       } else {
+        setForceEmbedForSession(true);
         setActiveSourceUrl('');
         setSelectedEmbedUrl(source.url);
         setDirectResult(null);
@@ -787,6 +874,9 @@ export function useSourceState({
 
   const handleSourceSelect = useCallback(
     (source: SourceItem) => {
+      userOverrodeSourceRef.current = true;
+      autoResolveAbortRef.current?.abort();
+      setIsAutoResolvingDirect(false);
       nativeFailoverCountRef.current = 0;
       activateSource(source);
     },
@@ -798,6 +888,7 @@ export function useSourceState({
     setDirectResult(null);
     setActiveSourceUrl('');
     setHasFailedNative(false);
+    setLastNativeError(null);
     setSessionSourceId((currentId) => {
       const currentIdx = SOURCES.findIndex((s) => s.id === currentId);
       const nextIdx = (currentIdx + 1) % SOURCES.length;
@@ -806,7 +897,7 @@ export function useSourceState({
   }, []);
 
   const triggerAutoFailover = useCallback(() => {
-    if (TORRENTS_ONLY_MODE || !playerPrefs.autoFailover) return false;
+    if (torrentsOnlyActiveRef.current || !playerPrefs.autoFailover) return false;
     const isElectron = typeof window !== 'undefined' && Boolean(window.electron);
     const maxAttempts = isElectron ? 3 : 2;
     if (failoverAttemptRef.current >= maxAttempts) {
@@ -830,10 +921,13 @@ export function useSourceState({
 
       const currentIdx = allSources.findIndex((s) => s.url === activeSourceUrl);
       const nextSource = currentIdx >= 0 ? allSources[currentIdx + 1] : undefined;
-      const maxRetries =
-        TORRENTS_ONLY_MODE || (typeof window !== 'undefined' && window.electron)
+      const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electron);
+      const isWebMagnetFail = !torrentsOnlyActiveRef.current && !isElectronEnv && activeSourceUrl.startsWith('magnet:');
+      const maxRetries = isWebMagnetFail
+        ? 0
+        : torrentsOnlyActiveRef.current || isElectronEnv
           ? MAX_NATIVE_FAILOVER_RETRIES
-          : 1;
+          : 2;
 
       if (
         nextSource &&
@@ -849,26 +943,50 @@ export function useSourceState({
       setDirectResult(null);
       setActiveSourceUrl('');
       setSelectedEmbedUrl(null);
+      setIsAutoWebRtcAttempt(false);
       failoverAttemptRef.current = 0;
       setFailoverAttempt(0);
       setLastNativeError(errorMsg);
       setHasFailedNative(true);
+      if (!torrentsOnlyActiveRef.current) {
+        toast.info('Switching to streaming server...');
+      }
       return true;
     },
     [allSources, activeSourceUrl, activateSource]
   );
 
   const retryTorrents = useCallback(() => {
+    userOverrodeSourceRef.current = false;
+    autoResolveAbortRef.current?.abort();
     nativeFailoverCountRef.current = 0;
     failoverAttemptRef.current = 0;
     setFailoverAttempt(0);
+    setForceEmbedForSession(false);
     setDirectResult(null);
     setActiveSourceUrl('');
     setSelectedEmbedUrl(null);
     setHasFailedNative(false);
     setLastNativeError(null);
+    setIsAutoWebRtcAttempt(false);
     setIsAutoResolvingDirect(true);
     setTorrentRetryNonce((n) => n + 1);
+  }, []);
+
+  const playViaStreamingServer = useCallback(() => {
+    userOverrodeSourceRef.current = true;
+    autoResolveAbortRef.current?.abort();
+    nativeFailoverCountRef.current = 0;
+    failoverAttemptRef.current = 0;
+    setFailoverAttempt(0);
+    setForceEmbedForSession(true);
+    setIsAutoResolvingDirect(false);
+    setIsAutoWebRtcAttempt(false);
+    setDirectResult(null);
+    setActiveSourceUrl('');
+    setSelectedEmbedUrl(null);
+    setHasFailedNative(false);
+    setLastNativeError(null);
   }, []);
 
   // Session-scoped source events (never mutate persistent preferred server in Settings)
@@ -876,6 +994,11 @@ export function useSourceState({
     const handleDirectPlay = (event: Event) => {
       const customEvent = event as CustomEvent<SourceItem>;
       if (customEvent?.detail?.url) {
+        userOverrodeSourceRef.current = true;
+        autoResolveAbortRef.current?.abort();
+        setIsAutoResolvingDirect(false);
+        setIsAutoWebRtcAttempt(false);
+        setForceEmbedForSession(false);
         failoverAttemptRef.current = 0;
         nativeFailoverCountRef.current = 0;
         setFailoverAttempt(0);
@@ -887,6 +1010,11 @@ export function useSourceState({
       const customEvent = event as CustomEvent<{ sourceId?: string }>;
       const sourceId = customEvent?.detail?.sourceId;
       if (!sourceId || !SOURCES.some((s) => s.id === sourceId)) return;
+      userOverrodeSourceRef.current = true;
+      autoResolveAbortRef.current?.abort();
+      setForceEmbedForSession(true);
+      setIsAutoResolvingDirect(false);
+      setIsAutoWebRtcAttempt(false);
       failoverAttemptRef.current = 0;
       nativeFailoverCountRef.current = 0;
       setFailoverAttempt(0);
@@ -894,10 +1022,27 @@ export function useSourceState({
       setActiveSourceUrl('');
       setSelectedEmbedUrl(null);
       setHasFailedNative(false);
+      setLastNativeError(null);
       setSessionSourceId(sourceId);
     };
 
     const handleNextSource = () => {
+      userOverrodeSourceRef.current = true;
+      autoResolveAbortRef.current?.abort();
+
+      if (torrentsOnlyActiveRef.current && activeSourceUrl) {
+        const currentIdx = allSources.findIndex((s) => s.url === activeSourceUrl);
+        const nextSource = currentIdx >= 0 ? allSources[currentIdx + 1] : undefined;
+        if (nextSource && isNativeSourceItem(nextSource)) {
+          setIsAutoResolvingDirect(false);
+          activateSource(nextSource);
+          return;
+        }
+      }
+
+      setForceEmbedForSession(true);
+      setIsAutoResolvingDirect(false);
+      setIsAutoWebRtcAttempt(false);
       failoverAttemptRef.current = 0;
       nativeFailoverCountRef.current = 0;
       setFailoverAttempt(0);
@@ -912,7 +1057,7 @@ export function useSourceState({
       window.removeEventListener('AG_SELECT_SOURCE', handleSelectSource);
       window.removeEventListener('AG_NEXT_SOURCE', handleNextSource);
     };
-  }, [activateSource, advanceSessionSource]);
+  }, [activateSource, advanceSessionSource, activeSourceUrl, allSources]);
 
   return {
     src,
@@ -927,7 +1072,10 @@ export function useSourceState({
     isFetchingMalId: false,
     hasFailedNative,
     lastNativeError,
+    isAutoWebRtcAttempt,
+    torrentsOnlyActive,
     retryTorrents,
+    playViaStreamingServer,
     isSearchingSources: isAutoResolvingDirect,
     isYouTubeSource,
     handleSourceSelect,

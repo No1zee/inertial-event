@@ -38,6 +38,7 @@ interface PlaybackHeaderProps {
   onTorrentsClick?: () => void;
   torrentCount?: number;
   activeSourceId?: string;
+  activeProvider?: string;
   isDirectStream?: boolean;
 }
 
@@ -56,6 +57,7 @@ export function PlaybackHeader({
   onTorrentsClick,
   torrentCount = 0,
   activeSourceId,
+  activeProvider,
   isDirectStream = false,
 }: PlaybackHeaderProps) {
   const router = useRouter();
@@ -102,7 +104,7 @@ export function PlaybackHeader({
 
   const activeSourceLabel =
     isDirectStream
-      ? 'Direct Stream'
+      ? activeProvider || 'Direct Stream'
       : SOURCES.find((s) => s.id === activeSourceId)?.codename || SOURCES[0].codename;
 
   return (

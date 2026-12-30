@@ -38,7 +38,20 @@ interface ResolveRequestBody {
   magnet?: string;
   provider?: DebridProviderId;
   fileIdx?: number;
+  season?: number;
+  episode?: number;
   onlyIfCached?: boolean;
+}
+
+const SAMPLE_RE = /\bsample\b/i;
+
+function buildEpisodeRegex(season: number, episode: number): RegExp {
+  const s = String(season).padStart(2, '0');
+  const e = String(episode).padStart(2, '0');
+  return new RegExp(
+    `(?:s0?${season}[\\s._-]*e0?${episode}|s${s}e${e}|\\b${season}x0?${episode}\\b)`,
+    'i'
+  );
 }
 
 function getFileNameFromPath(rawPath: string): string {
@@ -49,16 +62,39 @@ function getFileNameFromPath(rawPath: string): string {
 
 function selectTargetFile<T extends { name: string; size: number }>(
   files: T[],
-  fileIdx?: number
+  fileIdx?: number,
+  season?: number,
+  episode?: number
 ): T | undefined {
   if (files.length === 0) return undefined;
   const videoFiles = files.filter((f) => VIDEO_EXT_RE.test(f.name));
+  if (videoFiles.length === 0) return undefined;
+
   if (typeof fileIdx === 'number' && fileIdx >= 0 && fileIdx < files.length) {
     if (VIDEO_EXT_RE.test(files[fileIdx].name)) {
       return files[fileIdx];
     }
   }
-  const pool = videoFiles.length > 0 ? videoFiles : files;
+
+  const substantial = videoFiles.filter(
+    (f) => (!f.size || f.size >= 5 * 1024 * 1024) && !SAMPLE_RE.test(f.name)
+  );
+  let pool = substantial.length > 0 ? substantial : videoFiles;
+
+  if (
+    typeof season === 'number' &&
+    typeof episode === 'number' &&
+    Number.isFinite(season) &&
+    Number.isFinite(episode) &&
+    season > 0 &&
+    episode > 0 &&
+    pool.length > 1
+  ) {
+    const epRe = buildEpisodeRegex(season, episode);
+    const matches = pool.filter((f) => epRe.test(f.name));
+    if (matches.length > 0) pool = matches;
+  }
+
   return [...pool].sort((a, b) => (b.size || 0) - (a.size || 0))[0];
 }
 
@@ -66,7 +102,9 @@ async function resolveRealDebrid(
   token: string,
   magnet: string,
   fileIdx?: number,
-  onlyIfCached?: boolean
+  onlyIfCached?: boolean,
+  season?: number,
+  episode?: number
 ): Promise<NextResponse> {
   const baseUrl = 'https://api.real-debrid.com/rest/1.0';
   const authHeaders = {
@@ -109,20 +147,28 @@ async function resolveRealDebrid(
 
   const info = await infoRes.json();
   const files: Array<{ id: number; path: string; bytes: number }> = Array.isArray(info?.files) ? info.files : [];
-  const videoFiles = files.filter((f) => VIDEO_EXT_RE.test(f.path || ''));
-
-  let selectedFile =
+  const normalizedRd = files.map((f) => ({ id: f.id, name: f.path || '', size: f.bytes || 0 }));
+  const indexedTarget =
     typeof fileIdx === 'number'
-      ? files.find((f) => f.id === fileIdx + 1 || f.id === fileIdx)
+      ? normalizedRd.find((f) => (f.id === fileIdx + 1 || f.id === fileIdx) && VIDEO_EXT_RE.test(f.name))
       : undefined;
+  const selectedFile = indexedTarget || selectTargetFile(normalizedRd, undefined, season, episode);
 
-  if (!selectedFile && videoFiles.length > 0) {
-    selectedFile = [...videoFiles].sort((a, b) => (b.bytes || 0) - (a.bytes || 0))[0];
-  } else if (!selectedFile && files.length > 0) {
-    selectedFile = [...files].sort((a, b) => (b.bytes || 0) - (a.bytes || 0))[0];
+  if (!selectedFile) {
+    if (onlyIfCached) {
+      void fetch(`${baseUrl}/torrents/delete/${encodeURIComponent(torrentId)}`, {
+        method: 'DELETE',
+        headers: authHeaders,
+        signal: AbortSignal.timeout(4000),
+      }).catch(() => {});
+    }
+    return NextResponse.json(
+      { status: 'error', error: 'No playable video file found in Real-Debrid torrent' },
+      { status: 404 }
+    );
   }
 
-  const fileParam = selectedFile ? String(selectedFile.id) : 'all';
+  const fileParam = String(selectedFile.id);
 
   if (info?.status === 'waiting_files_selection' || !info?.links?.length) {
     const selRes = await fetch(`${baseUrl}/torrents/selectFiles/${encodeURIComponent(torrentId)}`, {
@@ -189,7 +235,7 @@ async function resolveRealDebrid(
   return NextResponse.json({
     status: 'ready',
     url: unrestricted.download,
-    filename: unrestricted.filename || selectedFile?.path?.split('/').pop() || 'stream.mp4',
+    filename: unrestricted.filename || selectedFile.name.split('/').pop() || 'stream.mp4',
   });
 }
 
@@ -198,7 +244,9 @@ async function resolveTorBox(
   infoHash: string,
   magnet: string,
   fileIdx?: number,
-  onlyIfCached?: boolean
+  onlyIfCached?: boolean,
+  season?: number,
+  episode?: number
 ): Promise<NextResponse> {
   const baseUrl = 'https://api.torbox.app/v1/api';
   const authHeaders = {
@@ -315,7 +363,7 @@ async function resolveTorBox(
     name: f.short_name || f.name || '',
     size: f.size || 0,
   }));
-  const selectedFile = selectTargetFile(normalizedFiles, fileIdx);
+  const selectedFile = selectTargetFile(normalizedFiles, fileIdx, season, episode);
 
   if (!selectedFile) {
     return NextResponse.json({ status: 'error', error: 'No playable video file found in TorBox torrent' }, { status: 404 });
@@ -346,7 +394,9 @@ async function resolveOffcloud(
   token: string,
   magnet: string,
   fileIdx?: number,
-  onlyIfCached?: boolean
+  onlyIfCached?: boolean,
+  season?: number,
+  episode?: number
 ): Promise<NextResponse> {
   const baseUrl = 'https://offcloud.com';
   const authHeaders = {
@@ -440,7 +490,7 @@ async function resolveOffcloud(
             size: Number(f.size) || 0,
             url: String(f.url),
           }));
-        const selected = selectTargetFile(candidates, fileIdx);
+        const selected = selectTargetFile(candidates, fileIdx, season, episode);
         if (selected) {
           return NextResponse.json({
             status: 'ready',
@@ -459,7 +509,7 @@ async function resolveOffcloud(
             size: 0,
             url: u,
           }));
-        const selected = selectTargetFile(candidates, fileIdx);
+        const selected = selectTargetFile(candidates, fileIdx, season, episode);
         if (selected) {
           return NextResponse.json({
             status: 'ready',
@@ -489,7 +539,9 @@ async function resolveOffcloud(
 async function resolveDebridLink(
   token: string,
   magnet: string,
-  fileIdx?: number
+  fileIdx?: number,
+  season?: number,
+  episode?: number
 ): Promise<NextResponse> {
   const baseUrl = 'https://debrid-link.com/api';
   const authHeaders = {
@@ -550,7 +602,7 @@ async function resolveDebridLink(
       downloadUrl: String(f.downloadUrl),
     }));
 
-  const selected = selectTargetFile(candidates, fileIdx);
+  const selected = selectTargetFile(candidates, fileIdx, season, episode);
   if (!selected) {
     return NextResponse.json(
       { status: 'error', error: 'No playable video file found in Debrid-Link torrent' },
@@ -594,7 +646,9 @@ async function resolveAllDebrid(
   token: string,
   magnet: string,
   fileIdx?: number,
-  onlyIfCached?: boolean
+  onlyIfCached?: boolean,
+  season?: number,
+  episode?: number
 ): Promise<NextResponse> {
   const baseUrl = 'https://api.alldebrid.com';
   const authHeaders = {
@@ -670,7 +724,7 @@ async function resolveAllDebrid(
     ? filesData.data.magnets[0].files
     : [];
   const flatFiles = flattenAllDebridFiles(tree);
-  const selected = selectTargetFile(flatFiles, fileIdx);
+  const selected = selectTargetFile(flatFiles, fileIdx, season, episode);
 
   if (!selected) {
     return NextResponse.json(
@@ -738,6 +792,8 @@ export async function POST(request: NextRequest) {
   }
 
   const onlyIfCached = Boolean(body.onlyIfCached);
+  const season = typeof body.season === 'number' && Number.isFinite(body.season) ? body.season : undefined;
+  const episode = typeof body.episode === 'number' && Number.isFinite(body.episode) ? body.episode : undefined;
   const magnet =
     typeof body.magnet === 'string' && body.magnet.startsWith('magnet:')
       ? body.magnet
@@ -746,15 +802,15 @@ export async function POST(request: NextRequest) {
   try {
     switch (provider) {
       case 'torbox':
-        return await resolveTorBox(token, infoHash, magnet, body.fileIdx, onlyIfCached);
+        return await resolveTorBox(token, infoHash, magnet, body.fileIdx, onlyIfCached, season, episode);
       case 'offcloud':
-        return await resolveOffcloud(token, magnet, body.fileIdx, onlyIfCached);
+        return await resolveOffcloud(token, magnet, body.fileIdx, onlyIfCached, season, episode);
       case 'debrid-link':
-        return await resolveDebridLink(token, magnet, body.fileIdx);
+        return await resolveDebridLink(token, magnet, body.fileIdx, season, episode);
       case 'alldebrid':
-        return await resolveAllDebrid(token, magnet, body.fileIdx, onlyIfCached);
+        return await resolveAllDebrid(token, magnet, body.fileIdx, onlyIfCached, season, episode);
       case 'real-debrid':
-        return await resolveRealDebrid(token, magnet, body.fileIdx, onlyIfCached);
+        return await resolveRealDebrid(token, magnet, body.fileIdx, onlyIfCached, season, episode);
     }
   } catch (err: any) {
     return NextResponse.json(

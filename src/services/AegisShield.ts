@@ -46,16 +46,19 @@ class AegisShield {
   private monitorStartTime = 0;
 
   private monitoringEnabled = true;
+  private hasMetrics = false;
 
-  startMonitoring(callback: (status: ShieldStatus) => void) {
+  startMonitoring(callback: (status: ShieldStatus) => void): () => void {
     if (this.monitoringInterval) {
       clearInterval(this.monitoringInterval);
+      this.monitoringInterval = null;
     }
     this.onStatusChange = callback;
     this.state.active = true;
     this.state.health = 'optimal';
     this.state.bufferedDuration = 0;
     this.monitoringEnabled = true;
+    this.hasMetrics = false;
     this.monitorStartTime = Date.now();
     
     // Notify immediately with initial state
@@ -64,23 +67,32 @@ class AegisShield {
     this.monitoringInterval = setInterval(() => {
       this.audit();
     }, 2000);
+
+    return () => {
+      this.stopMonitoring();
+    };
   }
 
   setMonitoringEnabled(enabled: boolean) {
     this.monitoringEnabled = enabled;
     if (enabled) {
       this.monitorStartTime = Date.now(); // Reset warmup when re-enabling
+      this.hasMetrics = false;
     }
   }
 
   stopMonitoring() {
     if (this.monitoringInterval) {
       clearInterval(this.monitoringInterval);
+      this.monitoringInterval = null;
     }
+    this.onStatusChange = null;
     this.state.active = false;
+    this.hasMetrics = false;
   }
 
   updateMetrics(bufferedDuration: number, bandwidth: number, videoElement?: HTMLVideoElement) {
+    this.hasMetrics = true;
     this.state.bufferedDuration = bufferedDuration;
     this.state.bandwidth = bandwidth;
     
@@ -132,7 +144,7 @@ class AegisShield {
   }
 
   private async audit() {
-    if (!this.state.active || !this.monitoringEnabled) return;
+    if (!this.state.active || !this.monitoringEnabled || !this.hasMetrics) return;
 
     // Warmup period: allow 12 seconds (60s in tests) before triggering critical alerts
     const warmupTime = (typeof window !== 'undefined' && (window as any).ELECTRON_TEST_MODE) ? 60000 : 12000;

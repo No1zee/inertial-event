@@ -29,9 +29,13 @@ import { Season, SeasonEpisode } from '@/lib/types/content';
 
 // Local Helper
 const _formatTimeLocal = (seconds: number) => {
-  if (!seconds) return '0:00';
-  const mins = Math.floor(seconds / 60);
+  if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
+  const h = Math.floor(seconds / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
+  if (h > 0) {
+    return `${h}:${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  }
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 };
 
@@ -42,6 +46,7 @@ interface PlayerControlsProps {
   backUrl?: string; // Explicit back path override
   currentTime: number;
   duration: number;
+  buffered?: number;
   isPaused: boolean;
   volume: number;
   isMuted: boolean;
@@ -88,6 +93,7 @@ const PlayerControls = memo(function PlayerControls({
   backUrl,
   currentTime,
   duration,
+  buffered = 0,
   isPaused,
   volume,
   isMuted,
@@ -152,6 +158,8 @@ const PlayerControls = memo(function PlayerControls({
     >
       {/* --- BOTTOM CONTROLS & SELECTION --- */}
       <div
+        onClick={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
         className={cn(
           'mt-auto transition-transform duration-500 pointer-events-auto',
           show ? 'translate-y-0' : 'translate-y-full'
@@ -222,7 +230,7 @@ const PlayerControls = memo(function PlayerControls({
 
           {!hideBottom && (
             <div className="space-y-6">
-              <Seekbar currentTime={currentTime} duration={duration} onSeek={onSeek} />
+              <Seekbar currentTime={currentTime} duration={duration} buffered={buffered} onSeek={onSeek} />
 
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-8">

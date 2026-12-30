@@ -23,7 +23,15 @@ export const useTorrentEngine = () => {
   const lastRequestRef = useRef<number>(0);
   const MAX_RETRIES = 3;
 
-  const startTorrent = useCallback(async (magnet: string, season?: number, episode?: number, bufferStrategy: string = 'standard', fileIndex: number | null = null, audioTrackIndex: number | null = null) => {
+  const startTorrent = useCallback(async (
+    magnet: string,
+    season?: number,
+    episode?: number,
+    bufferStrategy: string = 'standard',
+    fileIndex: number | null = null,
+    audioTrackIndex: number | null = null,
+    timeouts?: { noPeerTimeoutMs?: number; readyTimeoutMs?: number }
+  ) => {
     const requestId = ++lastRequestRef.current;
 
     if (!window.electron || !window.electron.ipcRenderer) {
@@ -42,6 +50,8 @@ export const useTorrentEngine = () => {
           season,
           episode,
           fileIndex,
+          noPeerTimeoutMs: timeouts?.noPeerTimeoutMs,
+          readyTimeoutMs: timeouts?.readyTimeoutMs,
           onStatus: (nextStatus) => {
             if (requestId === lastRequestRef.current) {
               setStatus(nextStatus);

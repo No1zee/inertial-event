@@ -148,7 +148,7 @@ export default function SettingsPage() {
     const target = draftBridgeUrl.trim() || bridgeConfig.url;
     setBridgeTesting(true);
     setBridgeTestResult(null);
-    const res = await testTorrentBridge(target);
+    const res = await testTorrentBridge(target, draftBridgeToken);
     setBridgeTesting(false);
     if (res.ok) {
       setBridgeTestResult({
@@ -389,6 +389,21 @@ export default function SettingsPage() {
               </p>
             </div>
             <Switch checked={preferences.preferTorrents} onChange={actions.setPreferTorrents} />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 pt-3 border-t border-border">
+            <div>
+              <p className="text-sm font-medium text-foreground">
+                Torrents Only (Disable Embed Fallback)
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Stay strictly on Debrid, Torrent Bridge, or Browser WebRTC P2P instead of falling back to streaming servers.
+              </p>
+            </div>
+            <Switch
+              checked={preferences.torrentsOnlyMode}
+              onChange={actions.setTorrentsOnlyMode}
+            />
           </div>
 
           <form onSubmit={handleSaveDebrid} className="space-y-3 pt-3 border-t border-border">

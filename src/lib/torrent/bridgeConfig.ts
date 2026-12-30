@@ -99,14 +99,19 @@ export function buildBridgeStreamUrl(params: {
 }
 
 export async function testTorrentBridge(
-  url: string
-): Promise<{ ok: boolean; activeTorrents?: number; error?: string }> {
+  url: string,
+  token?: string
+): Promise<{ ok: boolean; activeTorrents?: number; authRequired?: boolean; error?: string }> {
   const normalized = normalizeBridgeUrl(url);
   if (!normalized) {
     return { ok: false, error: 'Enter a valid http:// or https:// URL' };
   }
   try {
-    const res = await fetch(`${normalized}/health`, {
+    const cleanedToken = (token || '').trim();
+    const healthUrl = cleanedToken
+      ? `${normalized}/health?token=${encodeURIComponent(cleanedToken)}`
+      : `${normalized}/health`;
+    const res = await fetch(healthUrl, {
       signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) {
@@ -115,11 +120,24 @@ export async function testTorrentBridge(
     const data = (await res.json().catch(() => null)) as {
       ok?: boolean;
       activeTorrents?: number;
+      authRequired?: boolean;
+      authorized?: boolean;
     } | null;
     if (!data?.ok) {
       return { ok: false, error: 'Unexpected response from /health' };
     }
-    return { ok: true, activeTorrents: data.activeTorrents ?? 0 };
+    if (data.authRequired && data.authorized === false) {
+      return {
+        ok: false,
+        authRequired: true,
+        error: 'Invalid Bridge Auth Token',
+      };
+    }
+    return {
+      ok: true,
+      activeTorrents: data.activeTorrents ?? 0,
+      authRequired: Boolean(data.authRequired),
+    };
   } catch (err) {
     return {
       ok: false,

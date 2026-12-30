@@ -37,6 +37,7 @@ export interface PlayerPreferences {
   sourceSelectionMode: 'auto' | 'manual';
   autoFailover: boolean;
   preferTorrents: boolean;
+  torrentsOnlyMode: boolean;
 }
 
 export interface SubtitlePreferences {
@@ -137,6 +138,7 @@ interface UserPreferencesStore
   setSourceSelectionMode: (mode: 'auto' | 'manual') => void;
   setAutoFailover: (enabled: boolean) => void;
   setPreferTorrents: (enabled: boolean) => void;
+  setTorrentsOnlyMode: (enabled: boolean) => void;
 
   // Actions - UI Preferences
   setTheme: (theme: Theme) => void;
@@ -232,6 +234,7 @@ const defaultPlayerPreferences: PlayerPreferences = {
   sourceSelectionMode: 'auto',
   autoFailover: true,
   preferTorrents: true,
+  torrentsOnlyMode: false,
 };
 
 const defaultUIPreferences: UIPreferences = {
@@ -336,6 +339,7 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
         setSourceSelectionMode: sourceSelectionMode => set({ sourceSelectionMode }),
         setAutoFailover: autoFailover => set({ autoFailover }),
         setPreferTorrents: preferTorrents => set({ preferTorrents }),
+        setTorrentsOnlyMode: torrentsOnlyMode => set({ torrentsOnlyMode }),
 
         // UI Preferences Actions
         setTheme: theme => {
@@ -515,6 +519,7 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
               sourceSelectionMode: state.sourceSelectionMode,
               autoFailover: state.autoFailover,
               preferTorrents: state.preferTorrents,
+              torrentsOnlyMode: state.torrentsOnlyMode,
             },
             ui: {
               theme: state.theme,
@@ -624,6 +629,7 @@ export const usePreferencesStore = createWithEqualityFn<UserPreferencesStore>()(
           sourceSelectionMode: state.sourceSelectionMode,
           autoFailover: state.autoFailover,
           preferTorrents: state.preferTorrents,
+          torrentsOnlyMode: state.torrentsOnlyMode,
 
           theme: state.theme,
           language: state.language,
@@ -754,6 +760,7 @@ export const usePreferencesActions = () =>
       setSourceSelectionMode: state.setSourceSelectionMode,
       setAutoFailover: state.setAutoFailover,
       setPreferTorrents: state.setPreferTorrents,
+      setTorrentsOnlyMode: state.setTorrentsOnlyMode,
     }),
     shallow
   );
@@ -781,6 +788,7 @@ export const usePlayerPreferences = () =>
       sourceSelectionMode: state.sourceSelectionMode,
       autoFailover: state.autoFailover,
       preferTorrents: state.preferTorrents,
+      torrentsOnlyMode: state.torrentsOnlyMode,
     }),
     shallow
   );

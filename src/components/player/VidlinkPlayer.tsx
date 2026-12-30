@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
+import Link from 'next/link';
 import { useLocalDataStore } from '@/lib/stores/localDataStore';
 import { usePlayerStore, usePlayerActions } from '@/lib/stores/playerStore';
 import { motion } from 'framer-motion';
 import { Loader2 } from 'lucide-react';
-import { useUserPreferencesStore, useActiveSource, usePlayerPreferences } from '@/lib/stores/preferencesStore';
+import { useActiveSource, usePlayerPreferences } from '@/lib/stores/preferencesStore';
 import { useThemeStore } from '@/lib/stores/themeStore';
 import NativePlayer from './NativePlayer';
 import YouTubePlayer from './YouTubePlayer';
@@ -16,7 +17,7 @@ import { PretextHeadline } from '@/components/Common/PretextHeadline';
 import { aegisShield } from '@/services/AegisShield';
 
 
-import { useSourceState, TORRENTS_ONLY_MODE } from './hooks/useSourceState';
+import { useSourceState } from './hooks/useSourceState';
 import { WebViewBridge } from './WebViewBridge';
 import { OverlayContainer } from './overlay/OverlayContainer';
 import PlayerControls from './overlay/PlayerControls';
@@ -36,6 +37,7 @@ interface VidlinkPlayerProps {
   onSeasonChange?: (s: number) => void;
   onEpisodeChange?: (e: string) => void;
   initialSource?: string | null;
+  initialProgressOverride?: number;
   onActiveSourceChange?: (info: { sourceId: string; isDirect: boolean; provider?: string }) => void;
 }
 
@@ -54,6 +56,7 @@ export function VidlinkPlayer({
   onEpisodeChange,
   showUI = true,
   initialSource,
+  initialProgressOverride,
   onActiveSourceChange,
 }: VidlinkPlayerProps) {
   const addToHistory = useLocalDataStore(state => state.addToWatchHistory);
@@ -135,27 +138,30 @@ export function VidlinkPlayer({
   const [resumeTimeForSource, setResumeTimeForSource] = useState(0);
   const [dynamicResumeTime, setDynamicResumeTime] = useState(0);
   const lastIdentityRef = useRef<string>('');
-  const lastSourceIdRef = useRef<string>(activeSource.id);
+  const lastEffectiveSourceIdRef = useRef<string>(activeSource.id);
 
   useEffect(() => {
-    const identityKey = `${tmdbId}-${type}-${season}-${episode}`;
+    const identityKey = `${tmdbId}-${type}-${season}-${episode}-${initialProgressOverride ?? 'auto'}`;
     if (identityKey !== lastIdentityRef.current) {
       lastIdentityRef.current = identityKey;
-      lastSourceIdRef.current = activeSource.id;
-      const resume = getResumeData(tmdbId);
-      const time = resume && !resume.completed ? resume.currentTime : 0;
+      let time = 0;
+      if (initialProgressOverride !== undefined && Number.isFinite(initialProgressOverride)) {
+        time = Math.max(0, initialProgressOverride);
+      } else if (type === 'movie') {
+        const resume = getResumeData(tmdbId);
+        time = resume && !resume.completed ? resume.currentTime : 0;
+      } else {
+        const historyId = `${tmdbId}-${type}-${Number(season)}-${Number(episode)}`;
+        const exact = useLocalDataStore
+          .getState()
+          .watchHistory.find((h) => h.id === historyId);
+        time = exact && !exact.completed ? exact.currentTime : 0;
+      }
       setResumeTimeForSource(time);
       setInitialProgress(time);
       setDynamicResumeTime(time);
-    } else if (activeSource.id !== lastSourceIdRef.current) {
-      lastSourceIdRef.current = activeSource.id;
-      const currentTime = usePlayerStore.getState().currentTime;
-      if (currentTime > 5) {
-        setResumeTimeForSource(currentTime);
-        setDynamicResumeTime(currentTime);
-      }
     }
-  }, [tmdbId, season, episode, type, activeSource.id, getResumeData]);
+  }, [tmdbId, season, episode, type, initialProgressOverride, getResumeData]);
 
   const {
     src,
@@ -167,11 +173,12 @@ export function VidlinkPlayer({
     allSources,
     directResult,
     activeSourceUrl,
-    isFetchingMalId,
     hasFailedNative,
     lastNativeError,
+    isAutoWebRtcAttempt,
+    torrentsOnlyActive,
     retryTorrents,
-    isSearchingSources,
+    playViaStreamingServer,
     isYouTubeSource,
     handleSourceSelect,
     handleNativeError,
@@ -189,7 +196,19 @@ export function VidlinkPlayer({
     startAt: resumeTimeForSource,
   });
 
-  // Update dynamicResumeTime when source changes to ensure the next source starts where we left off
+  // Update dynamicResumeTime when effective source changes to keep playback position across failovers
+  useEffect(() => {
+    if (effectiveSource.id !== lastEffectiveSourceIdRef.current) {
+      lastEffectiveSourceIdRef.current = effectiveSource.id;
+      const currentTime = usePlayerStore.getState().currentTime;
+      if (currentTime > 5) {
+        setResumeTimeForSource(currentTime);
+        setDynamicResumeTime(currentTime);
+      }
+    }
+  }, [effectiveSource.id]);
+
+  // Update dynamicResumeTime when source URL changes
   useEffect(() => {
     if (src) {
       const currentTime = usePlayerStore.getState().currentTime;
@@ -360,7 +379,7 @@ export function VidlinkPlayer({
     window.dispatchEvent(new CustomEvent('AG_PLAYER_COMMAND', { detail: { action, value } }));
   }, []);
 
-  if (!tmdbId || tmdbId === 'NaN' || isNaN(Number(String(tmdbId).replace('tmdb_', '')))) {
+  if (!initialSource && (!tmdbId || tmdbId === 'NaN' || isNaN(Number(String(tmdbId).replace('tmdb_', ''))))) {
     return (
       <div className="flex flex-col items-center justify-center h-screen bg-black text-white p-12">
         <div className="w-1.5 h-1.5 rounded-full bg-zinc-800 mb-6" />
@@ -435,12 +454,14 @@ export function VidlinkPlayer({
                 provider={directResult?.provider || (activeSourceUrl ? 'Direct Stream' : undefined)}
                 onNext={onNext}
                 onPrev={onPrev}
+                onEnded={handleEnded}
                 onSeasonChange={onSeasonChange}
                 onEpisodeChange={onEpisodeChange}
                 onFatalError={handleNativeError}
                 onToggleSource={handleToggleSource}
                 onProgress={handleProgress}
                 visualBoost={playerPrefs.visualBoost}
+                fastMagnetTimeout={isAutoWebRtcAttempt}
               />
             </div>
           ) : isYouTubeSource ? (
@@ -455,9 +476,9 @@ export function VidlinkPlayer({
                 key={`${tmdbId}-${season}-${episode}-yt`}
               />
             </div>
-          ) : TORRENTS_ONLY_MODE ? (
+          ) : torrentsOnlyActive ? (
             <div className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black text-center px-6">
-              <div className="max-w-md space-y-4">
+              <div className="max-w-lg space-y-4">
                 <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-primary">
                   Torrents-Only Mode
                 </p>
@@ -468,7 +489,7 @@ export function VidlinkPlayer({
                   {lastNativeError ||
                     'No active WebRTC-seeded torrent was found for this title right now.'}
                 </p>
-                <div className="flex items-center justify-center gap-3 pt-2">
+                <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
                   <button
                     type="button"
                     onClick={() => retryTorrents()}
@@ -478,11 +499,24 @@ export function VidlinkPlayer({
                   </button>
                   <button
                     type="button"
+                    onClick={() => playViaStreamingServer()}
+                    className="px-4 py-2 rounded-sm bg-white text-black text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                  >
+                    Play via Streaming Server
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => window.dispatchEvent(new CustomEvent('AG_OPEN_TORRENTS'))}
                     className="px-4 py-2 rounded-sm border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-white transition-colors"
                   >
                     Choose Torrent (T)
                   </button>
+                  <Link
+                    href="/settings"
+                    className="px-4 py-2 rounded-sm border border-white/15 bg-white/5 hover:bg-white/10 text-xs font-semibold text-zinc-200 hover:text-white transition-colors"
+                  >
+                    Settings
+                  </Link>
                 </div>
               </div>
             </div>
