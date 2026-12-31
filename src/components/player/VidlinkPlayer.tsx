@@ -431,7 +431,7 @@ export function VidlinkPlayer({
                 <div className="w-48 h-1 rounded-full bg-white/15 overflow-hidden mt-2">
                   <div className="h-full w-1/2 rounded-full bg-primary animate-pulse" />
                 </div>
-                <p className="text-xs text-zinc-400">Starting stream...</p>
+                <p className="text-xs text-zinc-400">Finding best torrent swarm...</p>
               </div>
             </div>
           ) : (isNativeSource && !hasFailedNative && (activeSourceUrl || directResult?.sources?.[0]?.url)) ? (

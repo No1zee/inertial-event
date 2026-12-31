@@ -32,6 +32,7 @@ export const WEBRTC_TRACKERS: string[] = [
   'wss://tracker.openwebtorrent.com',
   'wss://tracker.webtorrent.dev',
   'wss://tracker.novage.com.ua:443/announce',
+  'wss://open.ftorrent.com:443',
 ];
 
 const ICE_SERVERS = [

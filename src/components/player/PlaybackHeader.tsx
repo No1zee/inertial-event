@@ -192,6 +192,34 @@ export function PlaybackHeader({
             </button>
           )}
 
+          {onTorrentsClick && (
+            <button
+              type="button"
+              onClick={onTorrentsClick}
+              title={isDirectStream ? `Active torrent: ${activeSourceLabel} (T)` : 'Open torrent streams (T)'}
+              className={cn(
+                'inline-flex items-center gap-2 h-10 px-3.5 rounded-full border backdrop-blur-md text-xs font-semibold transition-colors max-w-[190px] sm:max-w-[240px]',
+                isDirectStream
+                  ? 'bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/35 text-emerald-200'
+                  : 'bg-black/70 hover:bg-white/15 border-white/15 text-white'
+              )}
+            >
+              {isDirectStream ? (
+                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+              ) : (
+                <Magnet size={14} className="text-primary shrink-0" />
+              )}
+              <span className="truncate">
+                {isDirectStream ? activeProvider || 'Torrent' : 'Torrents'}
+              </span>
+              {!isDirectStream && torrentCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-zinc-200 tabular-nums shrink-0">
+                  {torrentCount}
+                </span>
+              )}
+            </button>
+          )}
+
           {/* Optional power-user menu */}
           <Menu as="div" className="relative inline-block text-left">
             <Menu.Button
@@ -212,6 +240,29 @@ export function PlaybackHeader({
               leaveTo="transform opacity-0 scale-95 -translate-y-1"
             >
               <Menu.Items className="absolute right-0 mt-2 w-64 origin-top-right rounded-2xl bg-zinc-950/95 backdrop-blur-xl border border-white/15 shadow-2xl focus:outline-none p-1.5 z-[300] space-y-0.5">
+                {onTorrentsClick && (
+                  <Menu.Item>
+                    {({ active }) => (
+                      <button
+                        type="button"
+                        onClick={onTorrentsClick}
+                        className={cn(
+                          'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-white transition-colors text-left',
+                          active && 'bg-white/10'
+                        )}
+                      >
+                        <Magnet size={14} className="text-primary shrink-0" />
+                        <span className="flex-1">Torrent Streams</span>
+                        {torrentCount > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-zinc-300 tabular-nums">
+                            {torrentCount}
+                          </span>
+                        )}
+                      </button>
+                    )}
+                  </Menu.Item>
+                )}
+
                 <Menu.Item>
                   {({ active }) => (
                     <button
@@ -222,7 +273,7 @@ export function PlaybackHeader({
                         active && 'bg-white/10'
                       )}
                     >
-                      <RefreshCw size={14} className="text-primary shrink-0" />
+                      <RefreshCw size={14} className="text-zinc-400 shrink-0" />
                       <span className="flex-1">Try another stream</span>
                       <span className="text-[10px] text-zinc-500">S</span>
                     </button>
@@ -236,7 +287,7 @@ export function PlaybackHeader({
                     className="w-full flex items-center gap-2.5 px-2 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition-colors text-left"
                   >
                     <Server size={14} className="text-zinc-400 shrink-0" />
-                    <span className="flex-1">Servers</span>
+                    <span className="flex-1">Backup Servers</span>
                     <span className="text-[11px] text-zinc-500 truncate max-w-[96px]">
                       {activeSourceLabel}
                     </span>
@@ -271,29 +322,6 @@ export function PlaybackHeader({
                     </div>
                   )}
                 </div>
-
-                {onTorrentsClick && (
-                  <Menu.Item>
-                    {({ active }) => (
-                      <button
-                        type="button"
-                        onClick={onTorrentsClick}
-                        className={cn(
-                          'w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium text-white transition-colors text-left',
-                          active && 'bg-white/10'
-                        )}
-                      >
-                        <Magnet size={14} className="text-zinc-400 shrink-0" />
-                        <span className="flex-1">Torrent Streams</span>
-                        {torrentCount > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-full bg-white/10 text-[10px] font-semibold text-zinc-300 tabular-nums">
-                            {torrentCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
-                  </Menu.Item>
-                )}
 
                 {onLoungeClick && (
                   <Menu.Item>

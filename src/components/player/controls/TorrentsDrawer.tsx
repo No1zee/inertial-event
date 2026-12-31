@@ -48,9 +48,9 @@ interface TorrentsDrawerProps {
   episode?: number;
 }
 
-type QualityFilter = 'ALL' | '4K' | '1080p' | '720p';
+type QualityFilter = 'ALL' | 'WEBRTC' | '4K' | '1080p' | '720p';
 
-const QUALITY_FILTERS: QualityFilter[] = ['ALL', '4K', '1080p', '720p'];
+const QUALITY_FILTERS: QualityFilter[] = ['ALL', 'WEBRTC', '4K', '1080p', '720p'];
 
 export function TorrentsDrawer({
   show,
@@ -85,7 +85,11 @@ export function TorrentsDrawer({
 
   const filteredTorrents = useMemo(() => {
     const base =
-      qualityFilter === 'ALL' ? torrents : torrents.filter((t) => t.quality === qualityFilter);
+      qualityFilter === 'ALL'
+        ? torrents
+        : qualityFilter === 'WEBRTC'
+          ? torrents.filter((t) => (t.webrtcSeeders || 0) > 0 || (t.webrtcPeers || 0) > 0)
+          : torrents.filter((t) => t.quality === qualityFilter);
     if (!canBrowserP2P || hasDebrid || hasBridge) return base;
     return [...base].sort((a, b) => {
       const aRtc = (a.webrtcSeeders || 0) * 10 + (a.webrtcPeers || 0);
@@ -430,23 +434,33 @@ export function TorrentsDrawer({
         </div>
 
         {/* Quality Filter Pills */}
-        <div className="px-5 py-3 flex items-center gap-2 border-b border-white/5">
+        <div className="px-5 py-3 flex items-center gap-2 overflow-x-auto border-b border-white/5">
           {QUALITY_FILTERS.map((q) => {
-            const count = q === 'ALL' ? torrents.length : torrents.filter((t) => t.quality === q).length;
+            const count =
+              q === 'ALL'
+                ? torrents.length
+                : q === 'WEBRTC'
+                  ? torrents.filter((t) => (t.webrtcSeeders || 0) > 0 || (t.webrtcPeers || 0) > 0).length
+                  : torrents.filter((t) => t.quality === q).length;
             const active = qualityFilter === q;
+            const label = q === 'ALL' ? 'All' : q === 'WEBRTC' ? 'Web P2P' : q;
             return (
               <button
                 key={q}
                 type="button"
                 onClick={() => setQualityFilter(q)}
                 className={cn(
-                  'px-3 py-1.5 rounded-full text-xs font-semibold transition-colors border',
+                  'px-3 py-1.5 rounded-full text-xs font-semibold transition-colors border shrink-0',
                   active
-                    ? 'bg-primary text-black border-primary'
-                    : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10 hover:text-white'
+                    ? q === 'WEBRTC'
+                      ? 'bg-emerald-500 text-black border-emerald-500'
+                      : 'bg-primary text-black border-primary'
+                    : q === 'WEBRTC' && count > 0
+                      ? 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/20'
+                      : 'bg-white/5 text-zinc-300 border-white/10 hover:bg-white/10 hover:text-white'
                 )}
               >
-                {q === 'ALL' ? 'All' : q} {count > 0 && <span className="opacity-70 ml-0.5">{count}</span>}
+                {label} {count > 0 && <span className="opacity-70 ml-0.5 tabular-nums">{count}</span>}
               </button>
             );
           })}
@@ -468,9 +482,11 @@ export function TorrentsDrawer({
             <div className="py-16 text-center space-y-2">
               <p className="text-sm font-semibold text-zinc-300">No torrents found</p>
               <p className="text-xs text-zinc-500">
-                {qualityFilter !== 'ALL'
-                  ? `No ${qualityFilter} streams indexed — try selecting All.`
-                  : 'Try the built-in streaming servers instead, or refresh.'}
+                {qualityFilter === 'WEBRTC'
+                  ? 'No WebRTC browser-seeded swarms found right now — try All with a Torrent Bridge or Debrid key.'
+                  : qualityFilter !== 'ALL'
+                    ? `No ${qualityFilter} streams indexed — try selecting All.`
+                    : 'Try the backup streaming servers instead, or refresh.'}
               </p>
             </div>
           ) : (

@@ -114,6 +114,18 @@ export function pickBestAutoTorrent(
   return rankAutoTorrents(torrents, preferredQuality)[0] || null;
 }
 
+function parseSizeGb(rawSize?: string): number {
+  if (!rawSize) return 0;
+  const match = rawSize.match(/([\d.]+)\s*(tb|gb|mb)/i);
+  if (!match) return 0;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  const unit = match[2].toLowerCase();
+  if (unit === 'tb') return value * 1024;
+  if (unit === 'mb') return value / 1024;
+  return value;
+}
+
 export function rankBrowserP2PTorrents(
   torrents: TorrentItem[],
   preferredQuality: string
@@ -148,11 +160,16 @@ export function rankBrowserP2PTorrents(
     const bHevc = isHevcOrDvOnly(b) ? 1 : 0;
     if (aHevc !== bHevc) return aHevc - bHevc;
 
-    // 3. Preferred resolution
+    // 3. Avoid huge >= 20 GB REMUX files within the same codec tier
+    const aHuge = parseSizeGb(a.size) >= 20 ? 1 : 0;
+    const bHuge = parseSizeGb(b.size) >= 20 ? 1 : 0;
+    if (aHuge !== bHuge) return aHuge - bHuge;
+
+    // 4. Preferred resolution
     const qDiff = rankQuality(a.quality) - rankQuality(b.quality);
     if (qDiff !== 0) return qDiff;
 
-    // 4. Higher WebRTC seeder / peer counts
+    // 5. Higher WebRTC seeder / peer counts
     const seedDiff = (b.webrtcSeeders || 0) - (a.webrtcSeeders || 0);
     if (seedDiff !== 0) return seedDiff;
 
@@ -615,8 +632,39 @@ export function useSourceState({
 
       setIsAutoResolvingDirect(true);
       try {
-        const skipScrape = Boolean(effectiveProvider || bridgeUrl);
-        const allCandidates = await lookupRankedTorrents(skipScrape);
+        // Probe Bridge health first so an offline Bridge never skips WebRTC scraping
+        let bridgeReachable = false;
+        if (bridgeUrl) {
+          try {
+            const healthUrl = bridgeConfig.token
+              ? `${bridgeUrl}/health?token=${encodeURIComponent(bridgeConfig.token)}`
+              : `${bridgeUrl}/health`;
+            const healthRes = await fetch(healthUrl, {
+              signal: makeTimeoutSignal(controller.signal, 1500),
+            });
+            if (healthRes.ok) {
+              const healthData = (await healthRes.json().catch(() => null)) as {
+                ok?: boolean;
+                authRequired?: boolean;
+                authorized?: boolean;
+              } | null;
+              bridgeReachable =
+                Boolean(healthData?.ok) &&
+                !(healthData?.authRequired && healthData?.authorized === false);
+            }
+          } catch {
+            bridgeReachable = false;
+          }
+
+          if (cancelled || userOverrodeSourceRef.current) return;
+
+          if (!bridgeReachable && !torrentsOnlyActiveRef.current) {
+            toast.warning('Torrent Bridge unreachable — trying Browser P2P');
+          }
+        }
+
+        const initialSkipScrape = Boolean(effectiveProvider || bridgeReachable);
+        let allCandidates = await lookupRankedTorrents(initialSkipScrape);
         if (cancelled || userOverrodeSourceRef.current) return;
 
         if (allCandidates.length === 0) {
@@ -687,71 +735,56 @@ export function useSourceState({
           }
         }
 
-        // Tier 2: TCP/UDP Torrent-to-HTTP Range Bridge (with quick 1500ms health probe)
-        if (!cancelled && !userOverrodeSourceRef.current && bridgeUrl) {
-          let bridgeReachable = false;
-          try {
-            const healthUrl = bridgeConfig.token
-              ? `${bridgeUrl}/health?token=${encodeURIComponent(bridgeConfig.token)}`
-              : `${bridgeUrl}/health`;
-            const healthRes = await fetch(healthUrl, {
-              signal: makeTimeoutSignal(controller.signal, 1500),
+        // Tier 2: TCP/UDP Torrent-to-HTTP Range Bridge (already health-probed)
+        if (!cancelled && !userOverrodeSourceRef.current && bridgeReachable) {
+          const bridgeItems: SourceItem[] = [];
+          for (const t of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
+            const streamUrl = buildBridgeStreamUrl({
+              magnet: t.magnet,
+              season: type === 'movie' ? undefined : season,
+              episode: type === 'movie' ? undefined : episode,
+              fileIdx: t.fileIdx,
+              bridgeConfig,
             });
-            if (healthRes.ok) {
-              const healthData = (await healthRes.json().catch(() => null)) as {
-                ok?: boolean;
-                authRequired?: boolean;
-                authorized?: boolean;
-              } | null;
-              bridgeReachable =
-                Boolean(healthData?.ok) &&
-                !(healthData?.authRequired && healthData?.authorized === false);
+            if (streamUrl) {
+              bridgeItems.push({
+                url: streamUrl,
+                type: 'mp4',
+                quality: t.quality,
+                provider: `${t.provider} Bridge · ${t.quality}`,
+                size: t.size,
+                seeders: String(t.seeders || 0),
+              });
             }
-          } catch {
-            bridgeReachable = false;
           }
 
-          if (cancelled || userOverrodeSourceRef.current) return;
-
-          if (bridgeReachable) {
-            const bridgeItems: SourceItem[] = [];
-            for (const t of allCandidates.slice(0, MAX_AUTO_TORRENT_CANDIDATES)) {
-              const streamUrl = buildBridgeStreamUrl({
-                magnet: t.magnet,
-                season: type === 'movie' ? undefined : season,
-                episode: type === 'movie' ? undefined : episode,
-                fileIdx: t.fileIdx,
-                bridgeConfig,
-              });
-              if (streamUrl) {
-                bridgeItems.push({
-                  url: streamUrl,
-                  type: 'mp4',
-                  quality: t.quality,
-                  provider: `${t.provider} Bridge · ${t.quality}`,
-                  size: t.size,
-                  seeders: String(t.seeders || 0),
-                });
-              }
-            }
-
-            if (bridgeItems.length > 0) {
-              setLastNativeError(null);
-              setIsAutoWebRtcAttempt(false);
-              applyNativeList(bridgeItems);
-              return;
-            }
-          } else if (!torrentsOnlyActiveRef.current) {
-            toast.warning('Torrent Bridge unreachable — falling back');
+          if (bridgeItems.length > 0) {
+            setLastNativeError(null);
+            setIsAutoWebRtcAttempt(false);
+            applyNativeList(bridgeItems);
+            return;
           }
         }
 
-        // Tier 3: Direct Browser WebRTC P2P using confirmed WebRTC-seeded torrents
+        // Tier 3: Direct Browser WebRTC P2P using live WebRTC-seeded torrents
         if (!cancelled && !userOverrodeSourceRef.current && canBrowserP2P) {
+          // If Debrid was configured (so scrape was skipped) and returned no cached stream,
+          // re-query once with live WebRTC scraping enabled so Tier 3 still works.
+          if (initialSkipScrape && !bridgeReachable) {
+            const scrapedCandidates = await lookupRankedTorrents(false);
+            if (cancelled || userOverrodeSourceRef.current) return;
+            if (scrapedCandidates.length > 0) {
+              allCandidates = scrapedCandidates;
+            }
+          }
+
           const rankedRtc = rankBrowserP2PTorrents(allCandidates, playerPrefs.defaultQuality);
-          const webRtcCandidates = torrentsOnlyActiveRef.current
-            ? rankedRtc.slice(0, MAX_AUTO_TORRENT_CANDIDATES)
-            : rankedRtc.filter((t) => (t.webrtcSeeders || 0) >= 2).slice(0, 1);
+          const seededLimit = torrentsOnlyActiveRef.current ? MAX_AUTO_TORRENT_CANDIDATES : 3;
+          const seededCandidates = rankedRtc
+            .filter((t) => (t.webrtcSeeders || 0) >= 1)
+            .slice(0, seededLimit);
+          const webRtcCandidates =
+            seededCandidates.length > 0 ? seededCandidates : rankedRtc.slice(0, 2);
 
           if (webRtcCandidates.length > 0) {
             const p2pItems: SourceItem[] = webRtcCandidates.map((t) => ({
@@ -924,7 +957,7 @@ export function useSourceState({
       const isElectronEnv = typeof window !== 'undefined' && Boolean(window.electron);
       const isWebMagnetFail = !torrentsOnlyActiveRef.current && !isElectronEnv && activeSourceUrl.startsWith('magnet:');
       const maxRetries = isWebMagnetFail
-        ? 0
+        ? 2
         : torrentsOnlyActiveRef.current || isElectronEnv
           ? MAX_NATIVE_FAILOVER_RETRIES
           : 2;
@@ -949,7 +982,7 @@ export function useSourceState({
       setLastNativeError(errorMsg);
       setHasFailedNative(true);
       if (!torrentsOnlyActiveRef.current) {
-        toast.info('Switching to streaming server...');
+        toast.info('No active torrent peers — switching to backup server');
       }
       return true;
     },

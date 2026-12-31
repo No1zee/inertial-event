@@ -94,6 +94,7 @@ export default function NativePlayer({
   const [hasCanPlay, setHasCanPlay] = useState(false);
   const [autoplayBlocked, setAutoplayBlocked] = useState(false);
   const [metadata, setMetadata] = useState<any>(null);
+  const [bridgeSubtitles, setBridgeSubtitles] = useState<{ url: string; label: string; language: string }[]>([]);
   const [selectedFileIndex, setSelectedFileIndex] = useState<number | null>(null);
   const [selectedAudioTrackIndex, setSelectedAudioTrackIndex] = useState<number | null>(null);
   const [showFileSelector, setShowFileSelector] = useState(false);
@@ -241,11 +242,11 @@ export default function NativePlayer({
             selectedFileIndex,
             selectedAudioTrackIndex ?? undefined,
             fastMagnetTimeout
-              ? { noPeerTimeoutMs: 5500, readyTimeoutMs: 10000 }
+              ? { noPeerTimeoutMs: 7500, readyTimeoutMs: 14000 }
               : { noPeerTimeoutMs: 15000, readyTimeoutMs: 25000 }
           );
 
-          const handshakeLimitMs = fastMagnetTimeout ? 12000 : 28000;
+          const handshakeLimitMs = fastMagnetTimeout ? 16000 : 28000;
           const timeoutPromise = new Promise<never>((_, reject) => {
             handshakeTimer = setTimeout(() => {
               reject(new Error(`Torrent handshake timed out (${Math.round(handshakeLimitMs / 1000)}s)`));
@@ -302,7 +303,17 @@ export default function NativePlayer({
     } else {
       handshakeStartTime.current = Date.now();
       setIsTorrentStarting(false);
-      setActualSrc(src);
+      let nextActualSrc = src;
+      if (/\/stream\?.*magnet=/i.test(src) && selectedFileIndex !== null) {
+        try {
+          const u = new URL(src);
+          u.searchParams.set('fileIdx', String(selectedFileIndex));
+          nextActualSrc = u.toString();
+        } catch {
+          // Leave original URL intact if parsing fails
+        }
+      }
+      setActualSrc(nextActualSrc);
       lastStartedKeyRef.current = null;
       aegisShield.setMonitoringEnabled(true);
     }
@@ -335,6 +346,101 @@ export default function NativePlayer({
 
   const isWebTorrentSwStream = actualSrc.startsWith('/webtorrent/');
   const isBridgeStream = /\/stream\?.*magnet=/i.test(actualSrc);
+
+  // Reset file selector state when switching to a different source URL
+  useEffect(() => {
+    setSelectedFileIndex(null);
+    setSelectedAudioTrackIndex(null);
+    setBridgeSubtitles([]);
+  }, [src]);
+
+  // Non-blocking fetch of Bridge /info (file list + SRT->VTT subtitle tracks)
+  useEffect(() => {
+    if (!isBridgeStream || !actualSrc) {
+      setBridgeSubtitles([]);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 20000);
+
+    let infoUrl: string;
+    let origin: string;
+    let magnet: string;
+    let token: string;
+    try {
+      const parsed = new URL(actualSrc);
+      origin = parsed.origin;
+      magnet = parsed.searchParams.get('magnet') || '';
+      token = parsed.searchParams.get('token') || '';
+      const infoObj = new URL(`${origin}/info`);
+      for (const key of ['magnet', 'season', 'episode', 'fileIdx', 'token']) {
+        const val = parsed.searchParams.get(key);
+        if (val !== null && val !== '') {
+          infoObj.searchParams.set(key, val);
+        }
+      }
+      infoUrl = infoObj.toString();
+    } catch {
+      clearTimeout(timer);
+      return;
+    }
+
+    if (!magnet) {
+      clearTimeout(timer);
+      return;
+    }
+
+    fetch(infoUrl, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data) return;
+        if (Array.isArray(data.files) && data.files.length > 0) {
+          setMetadata({
+            name: String(data.name || title),
+            infoHash: String(data.infoHash || ''),
+            files: data.files.map((f: any, idx: number) => ({
+              index: typeof f?.index === 'number' ? f.index : idx,
+              name: String(f?.name || `file-${idx}`),
+              length: Number(f?.length) || 0,
+            })),
+          });
+        }
+        if (Array.isArray(data.subtitles) && data.subtitles.length > 0) {
+          const mappedSubs = data.subtitles.map((sub: any) => {
+            const subObj = new URL(`${origin}/subtitles`);
+            subObj.searchParams.set('magnet', magnet);
+            subObj.searchParams.set('fileIdx', String(sub.index));
+            if (token) {
+              subObj.searchParams.set('token', token);
+            }
+            const lang = String(sub.lang || 'und');
+            const rawName = String(sub.name || '').split('/').pop() || lang.toUpperCase();
+            return {
+              url: subObj.toString(),
+              label: rawName.replace(/\.(srt|vtt)$/i, ''),
+              language: lang,
+            };
+          });
+          setBridgeSubtitles(mappedSubs);
+        } else {
+          setBridgeSubtitles([]);
+        }
+      })
+      .catch(() => {
+        // Non-blocking: ignore metadata/subtitle fetch errors
+      })
+      .finally(() => {
+        clearTimeout(timer);
+      });
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [isBridgeStream, actualSrc, title]);
 
   // Startup watchdog: 32s for cold TCP/UDP torrent bridge swarms, 16s for Debrid/direct streams
   useEffect(() => {
@@ -498,7 +604,7 @@ export default function NativePlayer({
               className="vds-poster absolute inset-0 w-full h-full object-contain bg-black opacity-0 data-[visible]:opacity-100 transition-opacity pointer-events-none"
             />
           )}
-          {subtitles.map((sub) => (
+          {[...subtitles, ...bridgeSubtitles].map((sub) => (
             <Track
               key={sub.url}
               src={sub.url}

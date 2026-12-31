@@ -169,6 +169,7 @@ const TORRENTIO_TRACKER_QUERY = [
   'wss://tracker.openwebtorrent.com',
   'wss://tracker.webtorrent.dev',
   'wss://tracker.novage.com.ua:443/announce',
+  'wss://open.ftorrent.com:443',
 ]
   .map((t) => `&tr=${encodeURIComponent(t)}`)
   .join('');

@@ -6,6 +6,7 @@ const LIVE_WEBRTC_TRACKERS = [
   'wss://tracker.openwebtorrent.com',
   'wss://tracker.webtorrent.dev',
   'wss://tracker.novage.com.ua:443/announce',
+  'wss://open.ftorrent.com:443',
 ];
 
 const TRACKERS = [
@@ -585,12 +586,21 @@ async function scrapeSingleWebRtcTracker(
   });
 }
 
+const WEBRTC_SCRAPE_MAX_HASHES = 180;
+const WEBRTC_SCRAPE_BATCH_SIZE = 60;
+
 async function enrichWithWebRtcCounts(sources: TorrentSourceDTO[]): Promise<TorrentSourceDTO[]> {
   if (sources.length === 0) return sources;
-  const hashes = sources.map((s) => s.infoHash);
+  const pool = sources.slice(0, WEBRTC_SCRAPE_MAX_HASHES);
+  const batches: string[][] = [];
+  for (let i = 0; i < pool.length; i += WEBRTC_SCRAPE_BATCH_SIZE) {
+    batches.push(pool.slice(i, i + WEBRTC_SCRAPE_BATCH_SIZE).map((s) => s.infoHash));
+  }
 
   const settled = await Promise.allSettled(
-    LIVE_WEBRTC_TRACKERS.map((tracker) => scrapeSingleWebRtcTracker(tracker, hashes, 2200))
+    batches.flatMap((batch) =>
+      LIVE_WEBRTC_TRACKERS.map((tracker) => scrapeSingleWebRtcTracker(tracker, batch, 2200))
+    )
   );
 
   const merged = new Map<string, { seeders: number; peers: number }>();
@@ -715,14 +725,53 @@ export async function GET(request: NextRequest) {
     }
   }
 
-  const topSources = Array.from(byHash.values())
-    .sort((a, b) => getScore(b) - getScore(a))
-    .slice(0, 30);
+  const rankedAll = Array.from(byHash.values()).sort((a, b) => getScore(b) - getScore(a));
 
-  const sources = skipScrape ? topSources : await enrichWithWebRtcCounts(topSources);
+  if (skipScrape) {
+    return NextResponse.json(
+      { imdbId, sources: rankedAll.slice(0, 40), serverDebrid, activeProviders, webrtcCount: 0 },
+      {
+        headers: {
+          'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=3600',
+        },
+      }
+    );
+  }
+
+  const candidatePool = rankedAll.slice(0, WEBRTC_SCRAPE_MAX_HASHES);
+  const enriched = await enrichWithWebRtcCounts(candidatePool);
+
+  const isHevcOrDv = (item: TorrentSourceDTO): boolean => {
+    const combined = `${item.codec || ''} ${item.title || ''}`.toLowerCase();
+    const hasDv = /\b(dv|dovi|dolby\s*vision)\b/.test(combined);
+    const hasHevc = /\b(hevc|x265|h\.?265)\b/.test(combined);
+    const hasH264 = /\b(x264|h\.?264|avc)\b/.test(combined);
+    return hasDv || (hasHevc && !hasH264);
+  };
+
+  const webrtcHits = enriched
+    .filter((item) => (item.webrtcSeeders || 0) > 0 || (item.webrtcPeers || 0) > 0)
+    .sort((a, b) => {
+      const seedDiff = (b.webrtcSeeders || 0) - (a.webrtcSeeders || 0);
+      if (seedDiff !== 0) return seedDiff;
+      const aHevc = isHevcOrDv(a) ? 1 : 0;
+      const bHevc = isHevcOrDv(b) ? 1 : 0;
+      if (aHevc !== bHevc) return aHevc - bHevc;
+      const peerDiff = (b.webrtcPeers || 0) - (a.webrtcPeers || 0);
+      if (peerDiff !== 0) return peerDiff;
+      return getScore(b) - getScore(a);
+    });
+
+  const seenHashes = new Set(webrtcHits.map((item) => item.infoHash));
+  const fillLimit = Math.max(0, 40 - webrtcHits.length);
+  const nonWebRtcFill = enriched
+    .filter((item) => !seenHashes.has(item.infoHash))
+    .slice(0, fillLimit);
+
+  const sources = [...webrtcHits, ...nonWebRtcFill];
 
   return NextResponse.json(
-    { imdbId, sources, serverDebrid, activeProviders },
+    { imdbId, sources, serverDebrid, activeProviders, webrtcCount: webrtcHits.length },
     {
       headers: {
         'Cache-Control': 'public, s-maxage=900, stale-while-revalidate=3600',
